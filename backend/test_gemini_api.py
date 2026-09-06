@@ -15,7 +15,8 @@ print("Testing Gemini API...")
 try:
     # Initialize the LLM with the model used in config.py
     llm = ChatGoogleGenerativeAI(
-        model="gemini-2.5-pro", # The model configured in your app
+        model="gemini-3.6-flash", # Active modern Gemini model
+
         google_api_key=api_key,
         temperature=0.1
     )

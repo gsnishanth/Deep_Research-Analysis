@@ -2,275 +2,489 @@
 ranker.py
 =========
 Multi-signal ranking algorithm for the Deep Research pipeline.
+Implements the Deep Research Analysis Ranking Model Technical Specification:
 
-HOW TO USE THIS FILE:
-  1. The 3 scoring helpers below (citation, recency, authority) are already
-     written for you — read them, understand them, then test them.
-  2. You need to implement:
-       - relevance_scores()  ← the ML cross-encoder part
-       - rank_papers()       ← combines all 4 signals into a final ranked list
-       - rank_web_results()  ← same idea but for Tavily web results
+SIGNAL WEIGHTS:
+  Relevance        50% (0.50) — Semantic similarity via Cross-Encoder (normalized [0, 1])
+  Citation Impact  25% (0.25) — Log-normalized citation count relative to candidate set
+  Recency          15% (0.15) — Exponential decay based on publication age: exp(-lambda * age)
+  Authority        10% (0.10) — Source quality score based on publisher/repository policy
 
-WHERE THIS PLUGS IN:
-  deep_research_agent.py → after _fetch_tavily_multi() returns,
-  before Phase 2 (fetching web pages). Import rank_papers and call it.
+FORMULAS:
+  Relevance Normalization:
+    R_i = (S_i - S_min) / (S_max - S_min)
 
-SIGNAL WEIGHTS (must sum to 1.0):
-  Relevance  50%  — does this paper actually answer the query?
-  Citation   25%  — how much has the field trusted this paper?
-  Recency    15%  — is this recent research?
-  Authority  10%  — peer-reviewed vs preprint vs web page?
+  Citation Normalization:
+    C_i = log(1 + citations_i) / log(1 + max_citations)
+
+  Recency Score:
+    Age = Current Year - Publication Year
+    Rec_i = exp(-lambda * Age)  [default lambda = 0.1]
+
+  Authority Score:
+    A_i = source quality policy lookup (1.00 journal/scholar, 0.90 conference, 0.75 preprint, 0.60 web, 0.30 unknown)
+
+  Final Score:
+    Final Score = 0.50*R + 0.25*C + 0.15*Rec + 0.10*A
 """
 
 import math
 import logging
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
 # ─────────────────────────────────────────────────────────────────────────────
-# CONSTANTS
+# CONSTANTS & CONFIGURATION
 # ─────────────────────────────────────────────────────────────────────────────
 
 CURRENT_YEAR: int = datetime.now().year
 
-# Weights for the final score — feel free to experiment with these
-W_RELEVANCE  = 0.50
-W_CITATION   = 0.25
-W_RECENCY    = 0.15
-W_AUTHORITY  = 0.10
+# Signal Weights (must sum to 1.0)
+W_RELEVANCE: float = 0.50
+W_CITATION: float = 0.25
+W_RECENCY: float = 0.15
+W_AUTHORITY: float = 0.10
 
-# How authoritative is each source type by default?
-# Semantic Scholar papers are peer-reviewed and citation-verified.
-# arXiv papers are preprints — solid research but not yet peer-reviewed.
-# Web pages are unknown quality — could be a blog or a university study.
+# Exponential recency decay constant (lambda)
+DEFAULT_LAMBDA_DECAY: float = 0.10
+
+# Source Authority Policy (Section 8 of Technical Documentation)
+# - Highly established journal / publisher or major scholarly source: 1.00
+# - Major academic conference: 0.90
+# - Recognized preprint / repository (arXiv): 0.75
+# - Reliable general website: 0.60
+# - Unknown / low-confidence source: 0.30
 AUTHORITY_MAP: Dict[str, float] = {
-    "Semantic Scholar": 1.0,
-    "arXiv":            0.7,
-    "web":              0.4,
+    "semantic scholar": 1.00,
+    "journal": 1.00,
+    "nature": 1.00,
+    "ieee": 1.00,
+    "acm": 1.00,
+    "springer": 1.00,
+    "elsevier": 1.00,
+    "pubmed": 1.00,
+    "conference": 0.90,
+    "neurips": 0.90,
+    "icml": 0.90,
+    "cvpr": 0.90,
+    "acl": 0.90,
+    "arxiv": 0.75,
+    "preprint": 0.75,
+    "biorxiv": 0.75,
+    "medrxiv": 0.75,
+    "web": 0.60,
+    "edu": 0.60,
+    "gov": 0.60,
+    "org": 0.60,
+    "unknown": 0.30,
 }
 
-# Cross-encoder model name — downloaded once and cached by HuggingFace
-# This model was trained on MS-MARCO (millions of web search relevance labels)
-CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+# Cross-Encoder model name
+CROSS_ENCODER_MODEL: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SIGNAL 1 — CITATION IMPACT SCORE
-# ─────────────────────────────────────────────────────────────────────────────
-
-def citation_score(citations: int, max_citations: int) -> float:
-    """
-    Returns a value between 0.0 and 1.0 representing how impactful this
-    paper is relative to the most-cited paper in the current result set.
-
-    WHY LOG NORMALIZATION?
-    Citation counts follow a power-law distribution (a few papers have
-    tens of thousands, most have hundreds). Without log, a paper with
-    50,000 citations is 100x "better" than one with 500 citations.
-    With log:
-        log10(50000 + 1) ≈ 4.70
-        log10(500   + 1) ≈ 2.70
-    So it's only 1.7x different — much fairer for the final score.
-
-    Args:
-        citations:     The citation count of this specific paper.
-        max_citations: The highest citation count among all papers being ranked.
-                       Used as the denominator to normalize to [0, 1].
-
-    Returns:
-        0.0  → paper has 0 citations
-        1.0  → paper has the most citations of the entire result set
-        0.57 → example: 500 citations when max is 50,000
-    """
-    if max_citations <= 0:
-        return 0.0
-
-    numerator   = math.log10(citations + 1)       # +1 avoids log10(0) = undefined
-    denominator = math.log10(max_citations + 1)   # normalise against the max
-
-    return numerator / denominator
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SIGNAL 2 — RECENCY SCORE
-# ─────────────────────────────────────────────────────────────────────────────
-
-def recency_score(year: Any) -> float:
-    """
-    Returns a value between 0.0 and 1.0 based on how recent the paper is.
-
-    A paper from the current year scores 1.0.
-    A paper 10+ years old scores 0.0.
-    The decay is LINEAR between those two points.
-
-    WHY 10-YEAR WINDOW?
-    In most scientific fields, research older than 10 years is either
-    superseded by newer work or still foundational (which the citation
-    signal already rewards). Recency is just a tiebreaker.
-
-    Args:
-        year: The publication year. Can be an int, string, or None.
-              If it can't be parsed, returns 0.5 (neutral — don't punish
-              a paper just because its year is missing from the API).
-
-    Returns:
-        1.0  → published this year (age = 0)
-        0.5  → published 5 years ago
-        0.1  → published 9 years ago
-        0.0  → published 10+ years ago (clamped at 0, never negative)
-        0.5  → year unknown
-    """
-    try:
-        age = CURRENT_YEAR - int(year)
-        return max(0.0, 1.0 - age / 10.0)
-    except (ValueError, TypeError):
-        return 0.5   # Unknown year — neutral score, don't penalise
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# SIGNAL 3 — SOURCE AUTHORITY SCORE
-# ─────────────────────────────────────────────────────────────────────────────
-
-def authority_score(source: str) -> float:
-    """
-    Returns a fixed authority score based on where the source came from.
-
-    This is the simplest signal — just a dictionary lookup.
-    It encodes domain knowledge: peer-reviewed sources are inherently
-    more reliable than anonymous web pages, all else being equal.
-
-    Args:
-        source: One of "Semantic Scholar", "arXiv", or "web".
-                Any unknown source defaults to web quality (0.4).
-
-    Returns:
-        1.0  → Semantic Scholar (peer-reviewed)
-        0.7  → arXiv (preprint, rigorous but unreviewed)
-        0.4  → Web page (unknown quality)
-    """
-    return AUTHORITY_MAP.get(source, 0.4)   # default: web-level authority
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# CROSS-ENCODER MODEL LOADER
-# ─────────────────────────────────────────────────────────────────────────────
-
-# This is a module-level variable — starts as None, gets filled on first use.
-# Python keeps module globals alive for the entire process lifetime, so the
-# model loads once (~90MB) and stays in memory for all subsequent requests.
+# Module-level lazy loaded cross-encoder singleton
 _cross_encoder = None
 
 
 def _load_model():
     """
     Lazy singleton loader for the CrossEncoder model.
-
-    WHAT IS A CROSS-ENCODER?
-    Unlike a bi-encoder (which encodes query and document separately),
-    a cross-encoder reads the query AND the document together in one
-    forward pass through a transformer. This means "caffeine" in the
-    query can directly attend to "adenosine" in the abstract —
-    producing a much more accurate relevance signal.
-
-    The model is downloaded from HuggingFace on the FIRST call and
-    cached in ~/.cache/huggingface/ so subsequent starts are instant.
-
-    Returns:
-        A loaded CrossEncoder instance ready for .predict() calls.
+    Downloads the model once and caches it locally.
     """
     global _cross_encoder
-
     if _cross_encoder is None:
-        # Import here so the module loads even if sentence-transformers
-        # is not installed — you'll only hit this error when you actually
-        # call a ranking function, not at import time.
         from sentence_transformers import CrossEncoder
 
-        logger.info(f"Loading CrossEncoder: {CROSS_ENCODER_MODEL}")
+        logger.info(f"Loading CrossEncoder: {CROSS_ENCODER_MODEL}...")
         _cross_encoder = CrossEncoder(CROSS_ENCODER_MODEL, max_length=512)
-        logger.info("CrossEncoder loaded.")
-
+        logger.info("CrossEncoder loaded successfully.")
     return _cross_encoder
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# YOUR TURN — IMPLEMENT THESE
+# SIGNAL 1 — CITATION IMPACT SCORE (25%)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def relevance_scores(query: str, documents: List[str]) -> List[float]:
+def citation_score(citations: int, max_citations: int) -> float:
     """
-    Use the cross-encoder to score how relevant each document is to the query.
-
-    The model returns raw logits (can be negative, no fixed range).
-    You need to normalize them to [0, 1] using min-max scaling so they
-    can be combined with the other signals fairly.
-
-    MIN-MAX FORMULA:
-        normalized = (score - min_score) / (max_score - min_score)
-
-    EDGE CASE: What if all scores are identical? (max == min)
-        Division by zero → return [0.5] * len(documents) instead.
-
-    Steps to implement:
-        1. Call _load_model() to get the cross-encoder instance
-        2. Build pairs: [(query, doc) for doc in documents]
-        3. Call model.predict(pairs) → returns a numpy array of floats
-        4. Convert to a Python list with .tolist()
-        5. Find min and max of the list
-        6. Apply min-max normalization
-        7. Return the normalized list
+    Calculates logarithmic normalized citation impact:
+        C_i = log(1 + citations_i) / log(1 + max_citations)
 
     Args:
-        query:     The user's research topic (e.g. "effects of caffeine on sleep")
-        documents: List of strings — one per paper (title + first 400 chars of abstract)
+        citations: Citation count of document i.
+        max_citations: Highest citation count among candidate documents.
 
     Returns:
-        List of floats in [0.0, 1.0], same length and same order as documents.
-        Index 0 in the return corresponds to documents[0].
+        float in [0.0, 1.0]
     """
-    # TODO: implement this
-    raise NotImplementedError("You need to implement relevance_scores()")
+    if citations is None or citations < 0:
+        citations = 0
+    if max_citations <= 0:
+        return 0.0
+
+    numerator = math.log(1.0 + citations)
+    denominator = math.log(1.0 + max_citations)
+
+    if denominator <= 0:
+        return 0.0
+
+    score = numerator / denominator
+    return float(min(max(score, 0.0), 1.0))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SIGNAL 2 — RECENCY SCORE (15%)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def recency_score(year: Any, lambda_decay: float = DEFAULT_LAMBDA_DECAY) -> float:
+    """
+    Calculates recency using exponential decay function:
+        Age = Current Year - Publication Year
+        Recency = exp(-lambda * Age)
+
+    Args:
+        year: Publication year (int, string, or None).
+        lambda_decay: Decay rate parameter (default: 0.1).
+
+    Returns:
+        float in [0.0, 1.0]. If year is missing or invalid, returns neutral 0.5.
+    """
+    if year is None:
+        return 0.5
+
+    try:
+        pub_year = int(year)
+        # Avoid negative age for papers with future publication dates
+        age = max(0, CURRENT_YEAR - pub_year)
+        return float(math.exp(-lambda_decay * age))
+    except (ValueError, TypeError):
+        return 0.5
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SIGNAL 3 — SOURCE AUTHORITY SCORE (10%)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def authority_score(source: Optional[str]) -> float:
+    """
+    Calculates source authority based on the predefined source-quality policy:
+        1.00 -> Established journals / Semantic Scholar
+        0.90 -> Major academic conference
+        0.75 -> Recognized preprint (arXiv)
+        0.60 -> Reliable general website
+        0.30 -> Unknown / low-confidence source
+
+    Args:
+        source: Source name or type string.
+
+    Returns:
+        float in [0.0, 1.0]
+    """
+    if not source:
+        return AUTHORITY_MAP["unknown"]
+
+    cleaned = str(source).strip().lower()
+
+    # Exact match check
+    if cleaned in AUTHORITY_MAP:
+        return AUTHORITY_MAP[cleaned]
+
+    # Partial match heuristics
+    for key, val in AUTHORITY_MAP.items():
+        if key in cleaned:
+            return val
+
+    # Default to reliable website quality if web-based, or unknown quality
+    if "http" in cleaned or "www" in cleaned or ".com" in cleaned:
+        return AUTHORITY_MAP["web"]
+
+    return AUTHORITY_MAP["unknown"]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SIGNAL 4 — RELEVANCE SCORE (50% via CROSS-ENCODER)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def relevance_scores(
+    query: str,
+    documents: List[str],
+    return_raw: bool = False,
+) -> Tuple[List[float], List[float]] | List[float]:
+    """
+    Computes semantic relevance between query and documents using a Cross-Encoder,
+    then normalizes the scores to [0, 1] using min-max normalization:
+        R_i = (S_i - S_min) / (S_max - S_min)
+
+    Args:
+        query: Research query string.
+        documents: List of document strings (e.g., Title + Abstract).
+        return_raw: If True, returns (normalized_scores, raw_scores).
+
+    Returns:
+        normalized_scores (or tuple with raw_scores if return_raw=True)
+    """
+    if not documents:
+        return ([], []) if return_raw else []
+
+    # Single document edge case
+    if len(documents) == 1:
+        model = _load_model()
+        pair = [(query, documents[0])]
+        raw = model.predict(pair)
+        raw_val = float(raw[0])
+        # A single retrieved candidate receives 1.0 normalized relevance
+        normalized = [1.0]
+        return (normalized, [raw_val]) if return_raw else normalized
+
+    model = _load_model()
+    pairs = [(query, doc if doc else "") for doc in documents]
+    raw_scores = model.predict(pairs)
+
+    # Convert to standard Python float list
+    if hasattr(raw_scores, "tolist"):
+        raw_list = [float(x) for x in raw_scores.tolist()]
+    else:
+        raw_list = [float(x) for x in raw_scores]
+
+    s_min = min(raw_list)
+    s_max = max(raw_list)
+
+    # Min-max normalization: R_i = (S_i - S_min) / (S_max - S_min)
+    if s_max > s_min:
+        denom = s_max - s_min
+        normalized = [(s - s_min) / denom for s in raw_list]
+    else:
+        # All documents received identical raw scores
+        normalized = [1.0 for _ in raw_list]
+
+    if return_raw:
+        return normalized, raw_list
+    return normalized
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# COMPOSITE RANKING FUNCTIONS
+# ─────────────────────────────────────────────────────────────────────────────
+
+def calculate_final_score(
+    rel: float,
+    cit: float,
+    rec: float,
+    auth: float,
+    w_rel: float = W_RELEVANCE,
+    w_cit: float = W_CITATION,
+    w_rec: float = W_RECENCY,
+    w_auth: float = W_AUTHORITY,
+) -> float:
+    """
+    Computes weighted final score:
+        Final Score = 0.50*R + 0.25*C + 0.15*Rec + 0.10*A
+    """
+    return (w_rel * rel) + (w_cit * cit) + (w_rec * rec) + (w_auth * auth)
 
 
 def rank_papers(
-    query:  str,
-    papers: List[Dict],
-    top_k:  int = 10,
-) -> List[Dict]:
+    query: str,
+    papers: List[Dict[str, Any]],
+    top_k: int = 10,
+    lambda_decay: float = DEFAULT_LAMBDA_DECAY,
+) -> List[Dict[str, Any]]:
     """
-    Main ranking function — combines all 4 signals and returns the top_k papers.
-
-    HOW IT WORKS:
-        1. Build a document string per paper: title + abstract[:400]
-        2. Get relevance scores for all papers in one batch call
-        3. Find max_citations across all papers (needed for normalization)
-        4. For each paper:
-               rel  = relevance_scores output for this paper  (0–1)
-               cit  = citation_score(paper citations, max_citations)
-               rec  = recency_score(paper year)
-               auth = authority_score(paper source)
-               paper["_score"] = W_RELEVANCE*rel + W_CITATION*cit
-                                + W_RECENCY*rec  + W_AUTHORITY*auth
-        5. Sort papers descending by "_score"
-        6. Return papers[:top_k]
-
-    Hint — paper dict keys to use:
-        p.get("title", "")
-        p.get("abstract", "")[:400]
-        p.get("citations", 0) or 0    ← 'or 0' handles None from API
-        p.get("year")
-        p.get("source", "web")
+    Main ranking function for research papers.
+    Extracts title + abstract, evaluates Cross-Encoder relevance,
+    computes citation impact, recency decay, and authority score,
+    and sorts descending by the final score.
 
     Args:
-        query:  The user's research query string.
-        papers: List of paper dicts (already filtered — no "error" keys).
-        top_k:  How many papers to return after ranking.
+        query: Research query string.
+        papers: List of candidate paper dictionaries.
+        top_k: Number of top ranked papers to return.
+        lambda_decay: Configurable recency decay rate (default: 0.1).
 
     Returns:
-        Top-K paper dicts, sorted best-first. Each dict will have a
-        new "_score" key added (float in [0, 1]) so callers can see the score.
+        Top-K paper dicts sorted in descending order of '_score',
+        with detailed score breakdowns attached.
     """
-    # TODO: implement this
-    raise NotImplementedError("You need to implement rank_papers()")
+    if not papers:
+        return []
+
+    # Filter out errored papers if any
+    valid_papers = [p.copy() for p in papers if "error" not in p]
+    if not valid_papers:
+        return []
+
+    # 1. Build document text: Title + Abstract
+    doc_texts: List[str] = []
+    for p in valid_papers:
+        title = p.get("title", "") or ""
+        abstract = p.get("abstract", "") or ""
+        # Combine title and abstract
+        text = f"{title.strip()}\n{abstract.strip()}" if abstract else title.strip()
+        doc_texts.append(text)
+
+    # 2. Compute Cross-Encoder relevance scores
+    norm_rel, raw_rel = relevance_scores(query, doc_texts, return_raw=True)
+
+    # 3. Maximum citations in candidate set for logarithmic normalization
+    citation_counts = [int(p.get("citations") or 0) for p in valid_papers]
+    max_cit = max(citation_counts) if citation_counts else 0
+
+    # 4. Compute all signals and final score for each paper
+    for idx, p in enumerate(valid_papers):
+        r = norm_rel[idx]
+        raw_r = raw_rel[idx]
+        c = citation_score(int(p.get("citations") or 0), max_cit)
+        rec = recency_score(p.get("year"), lambda_decay=lambda_decay)
+        auth = authority_score(p.get("source"))
+
+        final = calculate_final_score(r, c, rec, auth)
+
+        # Store scores and explainability breakdown (both legacy _ underscore keys and clean ranking dict)
+        p["_score"] = round(final, 4)
+        p["_relevance_score"] = round(r, 4)
+        p["_raw_relevance"] = round(raw_r, 4)
+        p["_citation_score"] = round(c, 4)
+        p["_recency_score"] = round(rec, 4)
+        p["_authority_score"] = round(auth, 4)
+        p["_score_breakdown"] = {
+            "relevance_weighted": round(W_RELEVANCE * r, 4),
+            "citation_weighted": round(W_CITATION * c, 4),
+            "recency_weighted": round(W_RECENCY * rec, 4),
+            "authority_weighted": round(W_AUTHORITY * auth, 4),
+        }
+        p["ranking"] = {
+            "final_score": round(final, 4),
+            "relevance": round(r, 4),
+            "raw_relevance": round(raw_r, 4),
+            "citation": round(c, 4),
+            "recency": round(rec, 4),
+            "authority": round(auth, 4),
+            "weights": {
+                "relevance": W_RELEVANCE,
+                "citation": W_CITATION,
+                "recency": W_RECENCY,
+                "authority": W_AUTHORITY,
+            },
+            "weighted_scores": {
+                "relevance": round(W_RELEVANCE * r, 4),
+                "citation": round(W_CITATION * c, 4),
+                "recency": round(W_RECENCY * rec, 4),
+                "authority": round(W_AUTHORITY * auth, 4),
+            },
+            "formula": "Final Score = 0.50*Relevance + 0.25*Citation + 0.15*Recency + 0.10*Authority",
+        }
+
+    # 5. Sort papers descending by final score
+    ranked = sorted(valid_papers, key=lambda x: x.get("_score", 0.0), reverse=True)
+    
+    # Assign 1-indexed rank position
+    for rank_idx, p in enumerate(ranked, 1):
+        p["rank"] = rank_idx
+        p["ranking"]["rank"] = rank_idx
+
+    top_results = ranked[:top_k]
+    logger.info(
+        f"[RANKING ENGINE] Ranked {len(valid_papers)} candidate papers for query='{query}'. "
+        f"Top #1: '{top_results[0].get('title')}' (Score: {top_results[0].get('_score')})"
+    )
+    return top_results
+
+
+def rank_web_results(
+    query: str,
+    web_results: List[Dict[str, Any]],
+    top_k: int = 10,
+    lambda_decay: float = DEFAULT_LAMBDA_DECAY,
+) -> List[Dict[str, Any]]:
+    """
+    Ranks web search results (e.g., from Tavily) using the same hybrid ranking model.
+
+    Args:
+        query: Research query string.
+        web_results: List of candidate web result dictionaries.
+        top_k: Number of top ranked results to return.
+        lambda_decay: Recency decay parameter.
+
+    Returns:
+        Top-K web results sorted in descending order of '_score'.
+    """
+    if not web_results:
+        return []
+
+    valid_results = [w.copy() for w in web_results if w.get("content") or w.get("snippet") or w.get("title")]
+    if not valid_results:
+        return []
+
+    # 1. Build document text: Title + Snippet/Content
+    doc_texts: List[str] = []
+    for w in valid_results:
+        title = w.get("title", "") or ""
+        content = w.get("content") or w.get("snippet") or ""
+        excerpt = content[:500]
+        text = f"{title.strip()}\n{excerpt.strip()}" if excerpt else title.strip()
+        doc_texts.append(text)
+
+    # 2. Compute Cross-Encoder relevance scores
+    norm_rel, raw_rel = relevance_scores(query, doc_texts, return_raw=True)
+
+    # 3. Web citations (typically 0 unless indexed)
+    citation_counts = [int(w.get("citations") or 0) for w in valid_results]
+    max_cit = max(citation_counts) if citation_counts else 0
+
+    # 4. Compute all signals
+    for idx, w in enumerate(valid_results):
+        r = norm_rel[idx]
+        raw_r = raw_rel[idx]
+        c = citation_score(int(w.get("citations") or 0), max_cit)
+        rec = recency_score(w.get("year"), lambda_decay=lambda_decay)
+
+        # Infer authority from source or url
+        source = w.get("source") or w.get("url") or "web"
+        auth = authority_score(source)
+
+        final = calculate_final_score(r, c, rec, auth)
+
+        w["_score"] = round(final, 4)
+        w["_relevance_score"] = round(r, 4)
+        w["_raw_relevance"] = round(raw_r, 4)
+        w["_citation_score"] = round(c, 4)
+        w["_recency_score"] = round(rec, 4)
+        w["_authority_score"] = round(auth, 4)
+        w["_score_breakdown"] = {
+            "relevance_weighted": round(W_RELEVANCE * r, 4),
+            "citation_weighted": round(W_CITATION * c, 4),
+            "recency_weighted": round(W_RECENCY * rec, 4),
+            "authority_weighted": round(W_AUTHORITY * auth, 4),
+        }
+        w["ranking"] = {
+            "final_score": round(final, 4),
+            "relevance": round(r, 4),
+            "raw_relevance": round(raw_r, 4),
+            "citation": round(c, 4),
+            "recency": round(rec, 4),
+            "authority": round(auth, 4),
+            "weights": {
+                "relevance": W_RELEVANCE,
+                "citation": W_CITATION,
+                "recency": W_RECENCY,
+                "authority": W_AUTHORITY,
+            },
+            "weighted_scores": {
+                "relevance": round(W_RELEVANCE * r, 4),
+                "citation": round(W_CITATION * c, 4),
+                "recency": round(W_RECENCY * rec, 4),
+                "authority": round(W_AUTHORITY * auth, 4),
+            },
+            "formula": "Final Score = 0.50*Relevance + 0.25*Citation + 0.15*Recency + 0.10*Authority",
+        }
+
+    # 5. Sort descending by score
+    ranked = sorted(valid_results, key=lambda x: x.get("_score", 0.0), reverse=True)
+    for rank_idx, w in enumerate(ranked, 1):
+        w["rank"] = rank_idx
+        w["ranking"]["rank"] = rank_idx
+
+    return ranked[:top_k]
+

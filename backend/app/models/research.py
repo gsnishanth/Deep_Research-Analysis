@@ -32,3 +32,20 @@ class ResearchResponse(BaseModel):
     status: str
     mode: str
     created_at: datetime
+
+
+class PaperRankingItem(BaseModel):
+    id: Optional[str] = None
+    title: str
+    abstract: Optional[str] = ""
+    citations: Optional[int] = 0
+    year: Optional[int] = None
+    source: Optional[str] = "Semantic Scholar"
+
+
+class RankRequest(BaseModel):
+    query: str
+    papers: list[PaperRankingItem]
+    top_k: Optional[int] = 10
+    lambda_decay: Optional[float] = 0.10
+

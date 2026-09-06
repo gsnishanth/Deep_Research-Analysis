@@ -31,11 +31,14 @@ def _make_ssl_context() -> ssl.SSLContext:
 async def connect_to_mongo():
     logger.info("Connecting to MongoDB...")
     try:
+        kwargs = {"serverSelectionTimeoutMS": 5000}
+        if "mongodb+srv:" in settings.MONGODB_URI or "ssl=true" in settings.MONGODB_URI.lower():
+            kwargs["tls"] = True
+            kwargs["tlsAllowInvalidCertificates"] = True
+
         db_instance.client = AsyncIOMotorClient(
             settings.MONGODB_URI,
-            tls=True,
-            tlsAllowInvalidCertificates=True,
-            serverSelectionTimeoutMS=30000,
+            **kwargs,
         )
         # Select our specific database named "deep_research_db"
         db_instance.db = db_instance.client["deep_research_db"]
@@ -43,8 +46,8 @@ async def connect_to_mongo():
         await db_instance.client.admin.command("ping")
         logger.info("Successfully connected to MongoDB!")
     except Exception as e:
-        logger.error(f"Error connecting to MongoDB: {e}")
-        raise e
+        logger.warning(f"Warning: Could not connect to MongoDB ({e}). Task persistence may be unavailable without MongoDB running.")
+
 
 async def close_mongo_connection():
     logger.info("Closing MongoDB connection...")

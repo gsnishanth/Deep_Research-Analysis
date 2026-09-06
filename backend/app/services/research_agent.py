@@ -19,6 +19,7 @@ from app.core.config import settings
 from app.core.database import get_database
 from app.utils.text_utils import extract_text_from_message, clean_whitespace
 from app.prompts.research_prompts import build_research_prompt
+from app.services.ranker import rank_papers
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -32,31 +33,49 @@ class AgentState(TypedDict):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2. AI MODEL
-# PURPOSE: The brain of the agent. It reads the full conversation history
-#          and decides: "Should I call a tool?" or "Am I ready to answer?"
-#          Created once at module level and reused across all tasks.
-# ─────────────────────────────────────────────────────────────────────────────
-llm = ChatGoogleGenerativeAI(
-    model=getattr(settings, "GEMINI_MODEL", "gemini-2.5-pro"),
-    google_api_key=settings.GOOGLE_API_KEY,
-    temperature=0.2,  # Low = more factual, less creative
-)
+# 2. AI MODEL (LAZY LOADED WITH MULTI-MODEL FALLBACKS)
+def get_llm():
+    import os
+    api_key = settings.GOOGLE_API_KEY or os.environ.get("GOOGLE_API_KEY", "")
+    if not api_key:
+        raise ValueError("GOOGLE_API_KEY is not configured. Please set GOOGLE_API_KEY in backend/.env")
+    
+    primary_model = getattr(settings, "GEMINI_MODEL", "gemini-3.5-flash")
+    fallback_candidates = ["gemini-3.5-flash-lite", "gemini-3.7-flash", "gemini-flash-latest"]
+    
+    primary = ChatGoogleGenerativeAI(
+        model=primary_model,
+        google_api_key=api_key,
+        temperature=0.2,
+        max_retries=2,
+    )
+    
+    fallbacks = [
+        ChatGoogleGenerativeAI(
+            model=m,
+            google_api_key=api_key,
+            temperature=0.2,
+            max_retries=2,
+        )
+        for m in fallback_candidates if m != primary_model
+    ]
+    
+    return primary.with_fallbacks(fallbacks)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# 3. EMBEDDINGS MODEL
-# PURPOSE: Converts text into vectors (numbers that represent meaning).
-#          "neural network" and "deep learning" get similar vectors even
-#          though they are different words. This is how FAISS searches
-#          by meaning instead of exact keyword matching.
-#          all-MiniLM-L6-v2 is a small, fast model that runs fully offline.
-# ─────────────────────────────────────────────────────────────────────────────
-embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+# 3. EMBEDDINGS MODEL (LAZY SINGLETON)
+_embeddings = None
+
+def get_embeddings():
+    global _embeddings
+    if _embeddings is None:
+        _embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+    return _embeddings
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 4. TEXT SPLITTER
+
 # PURPOSE: A research paper is 5,000–15,000 words — too long for any LLM
 #          to read all at once. This cuts papers into 1000-character chunks.
 #          chunk_overlap=150 means the last 150 characters of chunk 1 are
@@ -100,16 +119,32 @@ def _to_mongo_id(task_id: str):
 # ─────────────────────────────────────────────────────────────────────────────
 def _build_research_tools(faiss_index: dict):
     """
-    faiss_index = {"store": None}   ← starts empty
+    faiss_index = {"store": None, "papers": []}   ← starts empty
     Tool B fills it. Tool C reads from it. Both share the same dict object.
     """
+    if "papers" not in faiss_index:
+        faiss_index["papers"] = []
 
-    # ── TOOL A: Tavily Web Search ────────────────────────────────────────────
-    # PURPOSE: General web search for current events, news, product docs,
-    #          and anything that isn't in academic paper databases.
-    #          Example use: "latest GPU benchmarks 2024", "OpenAI news"
+    # ── TOOL A: Tavily Web Search (Optional / Graceful Fallback) ─────────────
+    # PURPOSE: General web search for current events, news, and live articles.
+    # If TAVILY_API_KEY is not configured, provides a safe fallback tool.
     # ────────────────────────────────────────────────────────────────────────
-    tavily_tool = TavilySearch(max_results=3, tavily_api_key=settings.TAVILY_API_KEY)
+    if settings.TAVILY_API_KEY:
+        try:
+            tavily_tool = TavilySearch(max_results=3, tavily_api_key=settings.TAVILY_API_KEY)
+        except Exception:
+            @tool
+            def search_web(query: str) -> str:
+                """General web search for non-academic questions and recent news."""
+                return "Web search is currently unavailable. Please rely on academic research via search_semantic_scholar."
+            tavily_tool = search_web
+    else:
+        @tool
+        def search_web(query: str) -> str:
+            """General web search for non-academic questions and recent news."""
+            return "Web search is disabled because TAVILY_API_KEY is not configured in backend/.env. Use search_semantic_scholar to fetch academic papers."
+        tavily_tool = search_web
+
 
     # ── TOOL B: Semantic Scholar Search ──────────────────────────────────────
     # PURPOSE: Fetches top peer-reviewed academic papers for a query.
@@ -150,13 +185,20 @@ def _build_research_tools(faiss_index: dict):
             docs_to_index = []
 
             for p in papers:
-                # clean_whitespace removes extra newlines/spaces from API responses
-                # PURPOSE: Better quality text = better quality embeddings in FAISS
                 raw_abstract = p.get("abstract") or "No abstract available."
                 abstract  = clean_whitespace(raw_abstract)
                 title     = p.get("title", "Unknown Title")
                 year      = p.get("year", "N/A")
                 citations = p.get("citationCount", 0)
+
+                # Track paper in task_context for Ranking Analysis
+                faiss_index["papers"].append({
+                    "title": title,
+                    "abstract": abstract,
+                    "year": year,
+                    "citations": citations,
+                    "source": "Semantic Scholar",
+                })
 
                 # This text goes into the agent's context window (what the AI reads)
                 summary = (
@@ -167,7 +209,6 @@ def _build_research_tools(faiss_index: dict):
                 output_lines.append(summary)
 
                 # These chunks go into FAISS (for deep semantic search later)
-                # Each chunk carries metadata so we know which paper it came from
                 chunks = text_splitter.create_documents(
                     texts=[abstract],
                     metadatas=[{"title": title, "year": year, "citations": citations}]
@@ -177,7 +218,7 @@ def _build_research_tools(faiss_index: dict):
             # First call → create a fresh FAISS index from the chunks
             # Later calls → add new paper chunks to the existing index
             if faiss_index["store"] is None:
-                faiss_index["store"] = FAISS.from_documents(docs_to_index, embeddings)
+                faiss_index["store"] = FAISS.from_documents(docs_to_index, get_embeddings())
             else:
                 faiss_index["store"].add_documents(docs_to_index)
 
@@ -185,6 +226,7 @@ def _build_research_tools(faiss_index: dict):
 
         except Exception as e:
             return f"Error querying Semantic Scholar: {str(e)}"
+
 
     # ── TOOL C: FAISS Deep Search ─────────────────────────────────────────────
     # PURPOSE: Lets the agent dig into specific details from papers already
@@ -249,7 +291,8 @@ async def run_research_task(task_id: str, topic: str, instructions: Optional[str
         tools = _build_research_tools(faiss_index)
 
         # Tell the LLM which tools it can use
-        llm_with_tools = llm.bind_tools(tools)
+        llm_instance = get_llm()
+        llm_with_tools = llm_instance.bind_tools(tools)
 
         # Agent node: AI reads all messages and decides the next action
         def agent_node(state: AgentState):
@@ -289,10 +332,63 @@ async def run_research_task(task_id: str, topic: str, instructions: Optional[str
         # It handles both plain string and list-of-blocks content formats
         final_answer = extract_text_from_message(final_state["messages"][-1].content)
 
+        # Rank all collected academic papers using Cross-Encoder Ranking Model
+        collected = faiss_index.get("papers", [])
+        if not collected:
+            # Retrieve candidate papers directly to guarantee ranking analysis for topic
+            try:
+                ss_res = requests.get(
+                    "https://api.semanticscholar.org/graph/v1/paper/search",
+                    params={
+                        "query": topic,
+                        "fields": "title,authors,year,abstract,citationCount",
+                        "limit": 10,
+                    },
+                    timeout=10,
+                )
+                if ss_res.ok:
+                    for p in ss_res.json().get("data", []):
+                        if p.get("title"):
+                            collected.append({
+                                "title": p.get("title", "Unknown Title"),
+                                "abstract": p.get("abstract") or "",
+                                "year": p.get("year", "N/A"),
+                                "citations": p.get("citationCount", 0),
+                                "source": "Semantic Scholar",
+                            })
+            except Exception as e:
+                logger.warning(f"Fallback paper fetch failed: {e}")
+
+        ranked_papers = []
+        if collected:
+            ranked_papers = rank_papers(topic, collected, top_k=10)
+
+        ranking_model_info = {
+            "formula": "Final Score = 0.50*Relevance + 0.25*Citation + 0.15*Recency + 0.10*Authority",
+            "weights": {
+                "relevance": 0.50,
+                "citation": 0.25,
+                "recency": 0.15,
+                "authority": 0.10,
+            },
+            "model_name": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+            "lambda_decay": 0.10,
+            "total_ranked": len(ranked_papers),
+        }
+
         await db["research_tasks"].update_one(
             {"_id": mongo_id},
-            {"$set": {"status": "completed", "results": final_answer}},
+            {
+                "$set": {
+                    "status": "completed",
+                    "results": final_answer,
+                    "ranked_papers": ranked_papers,
+                    "ranking_model_info": ranking_model_info,
+                    "progress_step": "✅ Complete",
+                }
+            },
         )
+
 
     except Exception as e:
         await db["research_tasks"].update_one(

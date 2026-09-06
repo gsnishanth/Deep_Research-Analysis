@@ -1,12 +1,62 @@
 import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, BackgroundTasks
-from app.models.research import ResearchRequest, ResearchResponse
+from app.models.research import ResearchRequest, ResearchResponse, RankRequest
 from app.core.database import get_database
 from app.services.research_agent import run_research_task
 from app.services.deep_research_agent import run_deep_research_task
+from app.services.ranker import (
+    rank_papers,
+    W_RELEVANCE,
+    W_CITATION,
+    W_RECENCY,
+    W_AUTHORITY,
+    DEFAULT_LAMBDA_DECAY,
+    CROSS_ENCODER_MODEL,
+    AUTHORITY_MAP,
+)
 
 router = APIRouter(prefix="/api/research", tags=["Research"])
+
+
+@router.get("/ranking-model", tags=["Ranking Model"])
+async def get_ranking_model_metadata():
+    """Returns technical metadata and signal weights for the ranking model."""
+    return {
+        "model": "Deep Research Analysis Ranking Model",
+        "cross_encoder": CROSS_ENCODER_MODEL,
+        "weights": {
+            "relevance": W_RELEVANCE,
+            "citation_impact": W_CITATION,
+            "recency": W_RECENCY,
+            "authority": W_AUTHORITY,
+        },
+        "recency_lambda_decay": DEFAULT_LAMBDA_DECAY,
+        "authority_policy": AUTHORITY_MAP,
+        "formula": "Final Score = 0.50*R + 0.25*C + 0.15*Rec + 0.10*A",
+    }
+
+
+@router.post("/rank", tags=["Ranking Model"])
+async def rank_papers_endpoint(request: RankRequest):
+    """
+    Ranks a list of candidate research papers against a query using
+    the 4-factor hybrid ranking algorithm (Cross-Encoder relevance,
+    logarithmic citation impact, exponential recency decay, source authority).
+    """
+    papers_dict_list = [p.model_dump() for p in request.papers]
+    ranked = rank_papers(
+        query=request.query,
+        papers=papers_dict_list,
+        top_k=request.top_k or 10,
+        lambda_decay=request.lambda_decay or DEFAULT_LAMBDA_DECAY,
+    )
+    return {
+        "query": request.query,
+        "total_evaluated": len(request.papers),
+        "top_k": len(ranked),
+        "results": ranked,
+    }
 
 
 @router.get("/", response_model=list)
@@ -92,17 +142,21 @@ async def get_research_status(task_id: str):
         raise HTTPException(status_code=404, detail="Task not found")
 
     return {
-        "id":               doc["_id"],
-        "topic":            doc["topic"],
-        "instructions":     doc.get("instructions"),
-        "mode":             doc.get("mode", "quick"),
-        "status":           doc["status"],
-        "progress_step":    doc.get("progress_step", ""),
-        "progress_details": doc.get("progress_details", {}),
-        "results":          doc.get("results"),
-        "source_stats":     doc.get("source_stats"),
-        "created_at":       doc["created_at"],
+        "id":                 doc["_id"],
+        "topic":              doc["topic"],
+        "instructions":       doc.get("instructions"),
+        "mode":               doc.get("mode", "quick"),
+        "status":             doc["status"],
+        "progress_step":      doc.get("progress_step", ""),
+        "progress_details":   doc.get("progress_details", {}),
+        "results":            doc.get("results"),
+        "source_stats":       doc.get("source_stats"),
+        "ranked_papers":      doc.get("ranked_papers", []),
+        "ranked_web":         doc.get("ranked_web", []),
+        "ranking_model_info": doc.get("ranking_model_info", {}),
+        "created_at":         doc["created_at"],
     }
+
 
 
 @router.delete("/{task_id}", status_code=204)
@@ -115,3 +169,4 @@ async def delete_research_task(task_id: str):
     result = await db["research_tasks"].delete_one({"_id": task_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Task not found")
+

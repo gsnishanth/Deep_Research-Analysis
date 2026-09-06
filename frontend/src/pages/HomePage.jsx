@@ -63,20 +63,17 @@ export default function HomePage({ onSubmit, isLoading }) {
   return (
     <div className="home-page">
       {/* Greeting */}
-<<<<<<< HEAD
-      <div className="greeting fade-up">
-        <h1 className="greeting-title">Let's dive in </h1>
-=======
+
       <motion.div 
         className="greeting"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
       >
-        <h1 className="greeting-title">Let's start, Deepak</h1>
->>>>>>> f5bb9be ( web page color upadtion)
-        <p className="greeting-subtitle">Ask anything. I'll research it across academic papers and the web.</p>
+        <h1 className="greeting-title">Let's dive in, Deepak</h1>
+        <p className="greeting-subtitle">Ask anything. I'll research and rank insights across academic papers and the web.</p>
       </motion.div>
+
 
       {/* Suggestion chips */}
       <motion.div 

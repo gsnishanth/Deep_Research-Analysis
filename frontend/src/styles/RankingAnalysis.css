@@ -1,0 +1,712 @@
+/* styles/RankingAnalysis.css */
+
+.ranking-analysis-container {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 32px 60px;
+  width: 100%;
+}
+
+/* ── 1. Header Card ── */
+.ranking-header-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24px 28px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.ranking-title-group {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 600px;
+}
+
+.ranking-icon-badge {
+  width: 48px;
+  height: 48px;
+  background: linear-gradient(135deg, rgba(74, 144, 217, 0.15), rgba(123, 97, 255, 0.15));
+  border: 1px solid rgba(74, 144, 217, 0.3);
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  flex-shrink: 0;
+}
+
+.ranking-main-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 4px;
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.ranking-sub-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.ranking-badge-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+}
+
+.algo-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+}
+
+.algo-tag.model-tag {
+  background: rgba(123, 97, 255, 0.08);
+  border-color: rgba(123, 97, 255, 0.25);
+  color: var(--accent-purple);
+  font-family: 'Fira Code', 'Consolas', monospace;
+}
+
+.algo-tag.verified-tag {
+  background: rgba(76, 175, 138, 0.08);
+  border-color: rgba(76, 175, 138, 0.25);
+  color: #4caf8a;
+}
+
+/* ── 2. Ranking Formula Card ── */
+.ranking-formula-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 24px 28px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+}
+
+.formula-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.formula-icon {
+  font-size: 18px;
+}
+
+.formula-header h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.formula-math-display {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 20px;
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.formula-math-display code {
+  font-family: 'Fira Code', 'Consolas', monospace;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent-blue);
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+.weights-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+}
+
+.weight-box {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform var(--transition), border-color var(--transition);
+}
+
+.weight-box:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-hover);
+}
+
+.weight-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.weight-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.weight-pct {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.relevance-box .weight-pct { background: rgba(74, 144, 217, 0.15); color: #4a90d9; }
+.citation-box .weight-pct  { background: rgba(123, 97, 255, 0.15); color: #7b61ff; }
+.recency-box .weight-pct   { background: rgba(230, 126, 34, 0.15); color: #e67e22; }
+.authority-box .weight-pct { background: rgba(76, 175, 138, 0.15); color: #4caf8a; }
+
+.weight-desc {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  margin: 0;
+  flex: 1;
+}
+
+.weight-bar-bg {
+  height: 6px;
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 4px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.weight-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+}
+
+.rel-fill { background: #4a90d9; }
+.cit-fill { background: #7b61ff; }
+.rec-fill { background: #e67e22; }
+.auth-fill { background: #4caf8a; }
+
+/* ── 3. Pipeline Flow ── */
+.ranking-pipeline-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 24px 28px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+}
+
+.pipeline-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.pipeline-icon {
+  font-size: 20px;
+}
+
+.pipeline-header h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 2px;
+}
+
+.pipeline-header p {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.pipeline-flow-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 10px 4px 16px;
+  scrollbar-width: thin;
+}
+
+.pipeline-node-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pipeline-node {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: all var(--transition);
+}
+
+.pipeline-node.node-complete {
+  background: rgba(76, 175, 138, 0.06);
+  border-color: rgba(76, 175, 138, 0.3);
+  color: var(--text-primary);
+}
+
+.pipeline-node.node-active {
+  background: rgba(74, 144, 217, 0.08);
+  border-color: rgba(74, 144, 217, 0.4);
+  color: var(--accent-blue);
+  animation: pulseNode 2s infinite;
+}
+
+@keyframes pulseNode {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(74, 144, 217, 0.2); }
+  50% { box-shadow: 0 0 0 6px rgba(74, 144, 217, 0); }
+}
+
+.node-icon { font-size: 14px; }
+.node-label { font-size: 12px; font-weight: 500; }
+
+.node-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4caf8a;
+}
+
+.pipeline-arrow {
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* ── 4. Ranked Papers Table ── */
+.ranking-table-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 24px 28px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+}
+
+.table-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.table-header-row h3 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0 0 2px;
+}
+
+.table-header-row p {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin: 0;
+}
+
+.table-search-input {
+  padding: 7px 14px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--text-primary);
+  outline: none;
+  width: 200px;
+  font-family: var(--font-main);
+  transition: border-color var(--transition);
+}
+
+.table-search-input:focus {
+  border-color: var(--accent-blue);
+}
+
+.ranking-table-wrapper {
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+
+.ranking-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+}
+
+.ranking-data-table th {
+  background: var(--bg-secondary);
+  padding: 12px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.ranking-data-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.ranking-row {
+  cursor: pointer;
+  transition: background var(--transition);
+}
+
+.ranking-row:hover {
+  background: var(--bg-hover);
+}
+
+.ranking-row.selected-row {
+  background: rgba(74, 144, 217, 0.05);
+}
+
+.ranking-row.top-rank-row td {
+  background: rgba(255, 215, 0, 0.02);
+}
+
+/* Rank badges */
+.rank-badge {
+  font-weight: 700;
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  display: inline-block;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+}
+
+.rank-top-1 { background: rgba(255, 215, 0, 0.15); color: #d4af37; font-weight: 800; border: 1px solid rgba(255, 215, 0, 0.4); }
+.rank-top-2 { background: rgba(192, 192, 192, 0.15); color: #8a8a8a; border: 1px solid rgba(192, 192, 192, 0.4); }
+.rank-top-3 { background: rgba(205, 127, 50, 0.15); color: #cd7f32; border: 1px solid rgba(205, 127, 50, 0.4); }
+
+.paper-info-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 380px;
+}
+
+.paper-title-text {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.paper-meta-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.meta-tag {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: 500;
+}
+
+.source-tag { background: rgba(74, 144, 217, 0.1); color: #4a90d9; }
+.year-tag   { background: var(--bg-secondary); color: var(--text-muted); }
+.cite-tag   { background: rgba(123, 97, 255, 0.1); color: #7b61ff; }
+.doi-tag    { background: rgba(76, 175, 138, 0.1); color: #4caf8a; }
+
+.score-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.score-val {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cell-bar {
+  height: 4px;
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 2px;
+  overflow: hidden;
+  width: 100%;
+}
+
+.cell-bar-fill { height: 100%; border-radius: 2px; }
+.rel-bar { background: #4a90d9; }
+.cit-bar { background: #7b61ff; }
+.rec-bar { background: #e67e22; }
+.auth-bar { background: #4caf8a; }
+
+.final-score-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 4px 10px;
+  background: linear-gradient(135deg, rgba(74, 144, 217, 0.1), rgba(123, 97, 255, 0.1));
+  border: 1px solid rgba(74, 144, 217, 0.3);
+  border-radius: 8px;
+}
+
+.final-score-num {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--accent-blue);
+  font-variant-numeric: tabular-nums;
+}
+
+.final-pct {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.no-papers-msg {
+  padding: 40px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* ── 5. Spotlight Score Breakdown ── */
+.breakdown-spotlight-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 28px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+}
+
+.spotlight-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.spotlight-badge {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--accent-purple);
+  background: rgba(123, 97, 255, 0.1);
+  padding: 4px 10px;
+  border-radius: 6px;
+}
+
+.spotlight-rank {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.spotlight-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 10px;
+  line-height: 1.4;
+}
+
+.spotlight-abstract {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  margin: 0 0 24px;
+}
+
+.spotlight-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.spotlight-metric-box {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spotlight-metric-box.main-score-box {
+  background: linear-gradient(135deg, rgba(74, 144, 217, 0.08), rgba(123, 97, 255, 0.08));
+  border-color: rgba(74, 144, 217, 0.3);
+}
+
+.metric-box-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.metric-box-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.metric-contribution {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-blue);
+  font-family: 'Fira Code', 'Consolas', monospace;
+}
+
+.metric-big-val {
+  font-size: 24px;
+  font-weight: 800;
+  color: var(--accent-blue);
+  font-variant-numeric: tabular-nums;
+  margin: 2px 0;
+}
+
+.metric-mid-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.raw-tag {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.metric-bar-wrapper {
+  height: 6px;
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.metric-bar-fill {
+  height: 100%;
+  border-radius: 3px;
+}
+
+.total-bar {
+  background: var(--accent-gradient);
+}
+
+.metric-sub-note {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-family: 'Fira Code', 'Consolas', monospace;
+}
+
+/* ── Stacked Cumulative Bar ── */
+.cumulative-bar-card {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cumulative-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.stacked-bar {
+  height: 12px;
+  background: rgba(0, 0, 0, 0.06);
+  border-radius: 6px;
+  display: flex;
+  overflow: hidden;
+  width: 100%;
+}
+
+.stack-segment {
+  height: 100%;
+  transition: width 0.4s ease;
+}
+
+.stack-rel  { background: #4a90d9; }
+.stack-cit  { background: #7b61ff; }
+.stack-rec  { background: #e67e22; }
+.stack-auth { background: #4caf8a; }
+
+.stack-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.rel-dot  { background: #4a90d9; }
+.cit-dot  { background: #7b61ff; }
+.rec-dot  { background: #e67e22; }
+.auth-dot { background: #4caf8a; }
