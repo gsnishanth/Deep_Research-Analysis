@@ -1,3 +1,4 @@
+import asyncio
 from typing import Annotated, Sequence, TypedDict, Optional
 
 import requests
@@ -19,7 +20,7 @@ from app.core.config import settings
 from app.core.database import get_database
 from app.utils.text_utils import extract_text_from_message, clean_whitespace
 from app.prompts.research_prompts import build_research_prompt
-from app.services.ranker import rank_papers
+from app.services.ranker import rank_papers, rank_web_results
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -167,7 +168,7 @@ def _build_research_tools(faiss_index: dict):
                 "https://api.semanticscholar.org/graph/v1/paper/search",
                 params={
                     "query": query,
-                    "fields": "title,authors,year,abstract,citationCount",
+                    "fields": "paperId,title,authors,year,abstract,citationCount",
                     "limit": 10,
                 },
                 timeout=10,
@@ -193,11 +194,17 @@ def _build_research_tools(faiss_index: dict):
 
                 # Track paper in task_context for Ranking Analysis
                 faiss_index["papers"].append({
+                    "id": p.get("paperId") or "",
                     "title": title,
                     "abstract": abstract,
                     "year": year,
                     "citations": citations,
                     "source": "Semantic Scholar",
+                    "url": (
+                        f"https://www.semanticscholar.org/paper/{p['paperId']}"
+                        if p.get("paperId")
+                        else ""
+                    ),
                 })
 
                 # This text goes into the agent's context window (what the AI reads)
@@ -341,7 +348,7 @@ async def run_research_task(task_id: str, topic: str, instructions: Optional[str
                     "https://api.semanticscholar.org/graph/v1/paper/search",
                     params={
                         "query": topic,
-                        "fields": "title,authors,year,abstract,citationCount",
+                        "fields": "paperId,title,authors,year,abstract,citationCount",
                         "limit": 10,
                     },
                     timeout=10,
@@ -355,6 +362,11 @@ async def run_research_task(task_id: str, topic: str, instructions: Optional[str
                                 "year": p.get("year", "N/A"),
                                 "citations": p.get("citationCount", 0),
                                 "source": "Semantic Scholar",
+                                "url": (
+                                    f"https://www.semanticscholar.org/paper/{p['paperId']}"
+                                    if p.get("paperId")
+                                    else ""
+                                ),
                             })
             except Exception as e:
                 logger.warning(f"Fallback paper fetch failed: {e}")
@@ -363,8 +375,13 @@ async def run_research_task(task_id: str, topic: str, instructions: Optional[str
         if collected:
             ranked_papers = rank_papers(topic, collected, top_k=10)
 
+        from app.services.deep_research_agent import _fetch_tavily_multi
+
+        tavily_results = await asyncio.to_thread(_fetch_tavily_multi, topic)
+        ranked_web = await asyncio.to_thread(rank_web_results, topic, tavily_results, 10)
+
         ranking_model_info = {
-            "formula": "Final Score = 0.50*Relevance + 0.25*Citation + 0.15*Recency + 0.10*Authority",
+            "formula": "Final score uses available signals; weights are renormalized when source metadata is missing",
             "weights": {
                 "relevance": 0.50,
                 "citation": 0.25,
@@ -383,6 +400,7 @@ async def run_research_task(task_id: str, topic: str, instructions: Optional[str
                     "status": "completed",
                     "results": final_answer,
                     "ranked_papers": ranked_papers,
+                    "ranked_web": ranked_web,
                     "ranking_model_info": ranking_model_info,
                     "progress_step": "✅ Complete",
                 }

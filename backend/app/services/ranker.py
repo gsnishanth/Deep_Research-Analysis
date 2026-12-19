@@ -5,14 +5,14 @@ Multi-signal ranking algorithm for the Deep Research pipeline.
 Implements the Deep Research Analysis Ranking Model Technical Specification:
 
 SIGNAL WEIGHTS:
-  Relevance        50% (0.50) — Semantic similarity via Cross-Encoder (normalized [0, 1])
+  Relevance        50% (0.50) — Semantic similarity via sigmoid-mapped Cross-Encoder logit [0, 1]
   Citation Impact  25% (0.25) — Log-normalized citation count relative to candidate set
   Recency          15% (0.15) — Exponential decay based on publication age: exp(-lambda * age)
   Authority        10% (0.10) — Source quality score based on publisher/repository policy
 
 FORMULAS:
-  Relevance Normalization:
-    R_i = (S_i - S_min) / (S_max - S_min)
+  Relevance Mapping:
+    R_i = 1 / (1 + exp(-S_i))
 
   Citation Normalization:
     C_i = log(1 + citations_i) / log(1 + max_citations)
@@ -32,6 +32,7 @@ import math
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,15 @@ def citation_score(citations: int, max_citations: int) -> float:
     return float(min(max(score, 0.0), 1.0))
 
 
+def _citation_count(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return None
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # SIGNAL 2 — RECENCY SCORE (15%)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -187,6 +197,33 @@ def authority_score(source: Optional[str]) -> float:
 
     cleaned = str(source).strip().lower()
 
+    parsed = urlparse(cleaned)
+    if parsed.scheme in {"http", "https"} and parsed.hostname:
+        host = parsed.hostname.removeprefix("www.")
+        domain_scores = {
+            "semanticscholar.org": 1.00,
+            "nature.com": 1.00,
+            "ieee.org": 1.00,
+            "acm.org": 1.00,
+            "springer.com": 1.00,
+            "elsevier.com": 1.00,
+            "sciencedirect.com": 1.00,
+            "pubmed.ncbi.nlm.nih.gov": 1.00,
+            "neurips.cc": 0.90,
+            "icml.cc": 0.90,
+            "aclweb.org": 0.90,
+            "aclanthology.org": 0.90,
+            "arxiv.org": 0.75,
+            "biorxiv.org": 0.75,
+            "medrxiv.org": 0.75,
+        }
+        for domain, score in domain_scores.items():
+            if host == domain or host.endswith(f".{domain}"):
+                return score
+        if host.endswith((".edu", ".gov", ".org")):
+            return AUTHORITY_MAP["web"]
+        return AUTHORITY_MAP["web"]
+
     # Exact match check
     if cleaned in AUTHORITY_MAP:
         return AUTHORITY_MAP[cleaned]
@@ -195,10 +232,6 @@ def authority_score(source: Optional[str]) -> float:
     for key, val in AUTHORITY_MAP.items():
         if key in cleaned:
             return val
-
-    # Default to reliable website quality if web-based, or unknown quality
-    if "http" in cleaned or "www" in cleaned or ".com" in cleaned:
-        return AUTHORITY_MAP["web"]
 
     return AUTHORITY_MAP["unknown"]
 
@@ -214,8 +247,9 @@ def relevance_scores(
 ) -> Tuple[List[float], List[float]] | List[float]:
     """
     Computes semantic relevance between query and documents using a Cross-Encoder,
-    then normalizes the scores to [0, 1] using min-max normalization:
-        R_i = (S_i - S_min) / (S_max - S_min)
+    then maps each model logit to [0, 1] with a sigmoid. Unlike min-max
+    normalization, this score is stable when the candidate set changes and
+    does not force the highest-ranked result to 1.0.
 
     Args:
         query: Research query string.
@@ -228,16 +262,6 @@ def relevance_scores(
     if not documents:
         return ([], []) if return_raw else []
 
-    # Single document edge case
-    if len(documents) == 1:
-        model = _load_model()
-        pair = [(query, documents[0])]
-        raw = model.predict(pair)
-        raw_val = float(raw[0])
-        # A single retrieved candidate receives 1.0 normalized relevance
-        normalized = [1.0]
-        return (normalized, [raw_val]) if return_raw else normalized
-
     model = _load_model()
     pairs = [(query, doc if doc else "") for doc in documents]
     raw_scores = model.predict(pairs)
@@ -248,16 +272,10 @@ def relevance_scores(
     else:
         raw_list = [float(x) for x in raw_scores]
 
-    s_min = min(raw_list)
-    s_max = max(raw_list)
-
-    # Min-max normalization: R_i = (S_i - S_min) / (S_max - S_min)
-    if s_max > s_min:
-        denom = s_max - s_min
-        normalized = [(s - s_min) / denom for s in raw_list]
-    else:
-        # All documents received identical raw scores
-        normalized = [1.0 for _ in raw_list]
+    normalized = [
+        1.0 / (1.0 + math.exp(-max(min(score, 709.0), -709.0)))
+        for score in raw_list
+    ]
 
     if return_raw:
         return normalized, raw_list
@@ -283,6 +301,45 @@ def calculate_final_score(
         Final Score = 0.50*R + 0.25*C + 0.15*Rec + 0.10*A
     """
     return (w_rel * rel) + (w_cit * cit) + (w_rec * rec) + (w_auth * auth)
+
+
+def _score_available_signals(
+    relevance: float,
+    citation: Optional[float],
+    recency: Optional[float],
+    authority: float,
+) -> Tuple[float, Dict[str, float], Dict[str, Optional[float]]]:
+    scores = {
+        "relevance": relevance,
+        "citation": citation,
+        "recency": recency,
+        "authority": authority,
+    }
+    configured_weights = {
+        "relevance": W_RELEVANCE,
+        "citation": W_CITATION,
+        "recency": W_RECENCY,
+        "authority": W_AUTHORITY,
+    }
+    available_weight = sum(configured_weights[name] for name, score in scores.items() if score is not None)
+    weights = {
+        name: (weight / available_weight if scores[name] is not None else 0.0)
+        for name, weight in configured_weights.items()
+    }
+    weighted_scores = {
+        name: (round(scores[name] * weights[name], 4) if scores[name] is not None else None)
+        for name in scores
+    }
+    final = sum(value for value in weighted_scores.values() if value is not None)
+    return round(final, 4), weights, weighted_scores
+
+
+def _has_year(value: Any) -> bool:
+    try:
+        int(value)
+        return value is not None
+    except (ValueError, TypeError):
+        return False
 
 
 def rank_papers(
@@ -328,52 +385,48 @@ def rank_papers(
     norm_rel, raw_rel = relevance_scores(query, doc_texts, return_raw=True)
 
     # 3. Maximum citations in candidate set for logarithmic normalization
-    citation_counts = [int(p.get("citations") or 0) for p in valid_papers]
+    citation_counts = [
+        count
+        for paper in valid_papers
+        if (count := _citation_count(paper.get("citations"))) is not None
+    ]
     max_cit = max(citation_counts) if citation_counts else 0
 
     # 4. Compute all signals and final score for each paper
     for idx, p in enumerate(valid_papers):
         r = norm_rel[idx]
         raw_r = raw_rel[idx]
-        c = citation_score(int(p.get("citations") or 0), max_cit)
-        rec = recency_score(p.get("year"), lambda_decay=lambda_decay)
+        citations = _citation_count(p.get("citations"))
+        c = citation_score(citations, max_cit) if citations is not None else None
+        year = p.get("year")
+        rec = recency_score(year, lambda_decay=lambda_decay) if _has_year(year) else None
         auth = authority_score(p.get("source"))
 
-        final = calculate_final_score(r, c, rec, auth)
+        final, effective_weights, weighted_scores = _score_available_signals(r, c, rec, auth)
 
         # Store scores and explainability breakdown (both legacy _ underscore keys and clean ranking dict)
         p["_score"] = round(final, 4)
         p["_relevance_score"] = round(r, 4)
         p["_raw_relevance"] = round(raw_r, 4)
-        p["_citation_score"] = round(c, 4)
-        p["_recency_score"] = round(rec, 4)
+        p["_citation_score"] = round(c, 4) if c is not None else None
+        p["_recency_score"] = round(rec, 4) if rec is not None else None
         p["_authority_score"] = round(auth, 4)
         p["_score_breakdown"] = {
-            "relevance_weighted": round(W_RELEVANCE * r, 4),
-            "citation_weighted": round(W_CITATION * c, 4),
-            "recency_weighted": round(W_RECENCY * rec, 4),
-            "authority_weighted": round(W_AUTHORITY * auth, 4),
+            "relevance_weighted": weighted_scores["relevance"],
+            "citation_weighted": weighted_scores["citation"],
+            "recency_weighted": weighted_scores["recency"],
+            "authority_weighted": weighted_scores["authority"],
         }
         p["ranking"] = {
             "final_score": round(final, 4),
             "relevance": round(r, 4),
             "raw_relevance": round(raw_r, 4),
-            "citation": round(c, 4),
-            "recency": round(rec, 4),
+            "citation": round(c, 4) if c is not None else None,
+            "recency": round(rec, 4) if rec is not None else None,
             "authority": round(auth, 4),
-            "weights": {
-                "relevance": W_RELEVANCE,
-                "citation": W_CITATION,
-                "recency": W_RECENCY,
-                "authority": W_AUTHORITY,
-            },
-            "weighted_scores": {
-                "relevance": round(W_RELEVANCE * r, 4),
-                "citation": round(W_CITATION * c, 4),
-                "recency": round(W_RECENCY * rec, 4),
-                "authority": round(W_AUTHORITY * auth, 4),
-            },
-            "formula": "Final Score = 0.50*Relevance + 0.25*Citation + 0.15*Recency + 0.10*Authority",
+            "weights": effective_weights,
+            "weighted_scores": weighted_scores,
+            "formula": "Weighted available signals; weights are renormalized when metadata is missing",
         }
 
     # 5. Sort papers descending by final score
@@ -430,54 +483,50 @@ def rank_web_results(
     norm_rel, raw_rel = relevance_scores(query, doc_texts, return_raw=True)
 
     # 3. Web citations (typically 0 unless indexed)
-    citation_counts = [int(w.get("citations") or 0) for w in valid_results]
+    citation_counts = [
+        count
+        for result in valid_results
+        if (count := _citation_count(result.get("citations"))) is not None
+    ]
     max_cit = max(citation_counts) if citation_counts else 0
 
     # 4. Compute all signals
     for idx, w in enumerate(valid_results):
         r = norm_rel[idx]
         raw_r = raw_rel[idx]
-        c = citation_score(int(w.get("citations") or 0), max_cit)
-        rec = recency_score(w.get("year"), lambda_decay=lambda_decay)
+        citations = _citation_count(w.get("citations"))
+        c = citation_score(citations, max_cit) if citations is not None else None
+        year = w.get("year")
+        rec = recency_score(year, lambda_decay=lambda_decay) if _has_year(year) else None
 
         # Infer authority from source or url
         source = w.get("source") or w.get("url") or "web"
         auth = authority_score(source)
 
-        final = calculate_final_score(r, c, rec, auth)
+        final, effective_weights, weighted_scores = _score_available_signals(r, c, rec, auth)
 
         w["_score"] = round(final, 4)
         w["_relevance_score"] = round(r, 4)
         w["_raw_relevance"] = round(raw_r, 4)
-        w["_citation_score"] = round(c, 4)
-        w["_recency_score"] = round(rec, 4)
+        w["_citation_score"] = round(c, 4) if c is not None else None
+        w["_recency_score"] = round(rec, 4) if rec is not None else None
         w["_authority_score"] = round(auth, 4)
         w["_score_breakdown"] = {
-            "relevance_weighted": round(W_RELEVANCE * r, 4),
-            "citation_weighted": round(W_CITATION * c, 4),
-            "recency_weighted": round(W_RECENCY * rec, 4),
-            "authority_weighted": round(W_AUTHORITY * auth, 4),
+            "relevance_weighted": weighted_scores["relevance"],
+            "citation_weighted": weighted_scores["citation"],
+            "recency_weighted": weighted_scores["recency"],
+            "authority_weighted": weighted_scores["authority"],
         }
         w["ranking"] = {
             "final_score": round(final, 4),
             "relevance": round(r, 4),
             "raw_relevance": round(raw_r, 4),
-            "citation": round(c, 4),
-            "recency": round(rec, 4),
+            "citation": round(c, 4) if c is not None else None,
+            "recency": round(rec, 4) if rec is not None else None,
             "authority": round(auth, 4),
-            "weights": {
-                "relevance": W_RELEVANCE,
-                "citation": W_CITATION,
-                "recency": W_RECENCY,
-                "authority": W_AUTHORITY,
-            },
-            "weighted_scores": {
-                "relevance": round(W_RELEVANCE * r, 4),
-                "citation": round(W_CITATION * c, 4),
-                "recency": round(W_RECENCY * rec, 4),
-                "authority": round(W_AUTHORITY * auth, 4),
-            },
-            "formula": "Final Score = 0.50*Relevance + 0.25*Citation + 0.15*Recency + 0.10*Authority",
+            "weights": effective_weights,
+            "weighted_scores": weighted_scores,
+            "formula": "Weighted available signals; weights are renormalized when metadata is missing",
         }
 
     # 5. Sort descending by score

@@ -47,38 +47,63 @@ const STATUS_DOT_CLASSES = {
   failed:     'failed',
 };
 
-export default function Sidebar({ isOpen, onToggle, history = [], onSelectTask, onDeleteTask, onNewResearch, activeTaskId }) {
+export default function Sidebar({
+  isOpen,
+  onToggle,
+  history = [],
+  onSelectTask,
+  onDeleteTask,
+  onNewResearch,
+  onExplore,
+  onShowLibrary,
+  onOpenSettings,
+  onLogout,
+  activeTaskId,
+  user,
+}) {
+  const accountLabel = user?.display_name || user?.email || 'Account';
+  const accountInitial = accountLabel.trim().charAt(0).toUpperCase() || 'U';
+
   return (
-    <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
+    <aside id="app-sidebar" className={`sidebar ${isOpen ? 'open' : ''}`}>
       {/* Top controls */}
       <div className="sidebar-top">
-        <button id="sidebar-toggle-btn" className="icon-btn" onClick={onToggle} title="Toggle sidebar">
+        <button
+          id="sidebar-toggle-btn"
+          className="icon-btn"
+          onClick={onToggle}
+          title={isOpen ? 'Close sidebar' : 'Open sidebar'}
+          aria-label={isOpen ? 'Close sidebar' : 'Open sidebar'}
+          aria-expanded={isOpen}
+          aria-controls="app-sidebar"
+          type="button"
+        >
           <MenuIcon />
         </button>
-        <button id="new-research-btn" className="icon-btn" title="New research" onClick={onNewResearch}>
+        <button id="new-research-btn" className="icon-btn" title="New research" aria-label="New research" onClick={onNewResearch} type="button">
           <PenIcon />
         </button>
       </div>
 
       {/* Navigation */}
       <nav className="sidebar-nav">
-        <div className="nav-item active">
+        <button type="button" className="nav-item active" title="Research" aria-label="Research" onClick={onNewResearch}>
           <FlaskIcon />
           <span className="nav-label">Research</span>
-        </div>
-        <div className="nav-item">
+        </button>
+        <button type="button" className="nav-item" title="Explore" aria-label="Explore" onClick={onExplore}>
           <SearchIcon />
           <span className="nav-label">Explore</span>
-        </div>
-        <div className="nav-item">
+        </button>
+        <button type="button" className="nav-item" title="Library" aria-label="Library" onClick={onShowLibrary}>
           <BookIcon />
           <span className="nav-label">Library</span>
-        </div>
+        </button>
       </nav>
 
       {/* Research history */}
       {history.length > 0 && (
-        <div className="sidebar-history">
+        <div className="sidebar-history" id="sidebar-history">
           <div className="history-label">Recent</div>
           <AnimatePresence>
             {history.map((task) => (
@@ -95,10 +120,12 @@ export default function Sidebar({ isOpen, onToggle, history = [], onSelectTask, 
                 <button
                   className="delete-btn"
                   title="Delete"
+                  aria-label={`Delete research: ${task.topic}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     onDeleteTask(task.id);
                   }}
+                  type="button"
                 >
                   <TrashIcon />
                 </button>
@@ -119,11 +146,19 @@ export default function Sidebar({ isOpen, onToggle, history = [], onSelectTask, 
       {/* Bottom: settings + user */}
       <div className="sidebar-bottom">
         <div className="user-row">
-          <button id="sidebar-settings-btn" className="icon-btn" title="Settings">
+          <button id="sidebar-settings-btn" className="icon-btn" title="Settings" aria-label="Settings" onClick={onOpenSettings} type="button">
             <SettingsIcon />
           </button>
-          <div className="user-avatar" title="Deepak">D</div>
-          <span className="user-name">Deepak</span>
+          <button
+            type="button"
+            className="user-avatar"
+            title={`Sign out ${user?.email || ''}`}
+            aria-label={`Sign out ${user?.email || 'of your account'}`}
+            onClick={onLogout}
+          >
+            {accountInitial}
+          </button>
+          <span className="user-name" title={user?.email}>{user?.email || accountLabel}</span>
         </div>
       </div>
     </aside>

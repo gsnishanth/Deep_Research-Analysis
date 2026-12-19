@@ -436,6 +436,32 @@
   overflow: hidden;
 }
 
+.paper-source-link {
+  color: var(--accent-blue);
+  text-decoration: none;
+}
+.paper-source-link:hover { text-decoration: underline; }
+.web-scores-card { overflow: hidden; }
+.score-method-note {
+  margin: 0 24px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.web-page-cell { min-width: 240px; max-width: 440px; }
+.web-page-url {
+  display: block;
+  max-width: 400px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .paper-meta-tags {
   display: flex;
   align-items: center;

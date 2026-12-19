@@ -41,7 +41,7 @@ export default function ParticleNetwork() {
       draw() {
         ctx.beginPath();
         ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(74, 107, 124, 0.2)'; /* Soft slate */
+        ctx.fillStyle = 'rgba(117, 227, 255, 0.56)';
         ctx.fill();
       }
     }
@@ -73,7 +73,7 @@ export default function ParticleNetwork() {
           
           if (distance < maxDistance) {
             ctx.beginPath();
-            ctx.strokeStyle = `rgba(140, 122, 107, ${0.15 * (1 - distance / maxDistance)})`; /* Warm taupe */
+            ctx.strokeStyle = `rgba(165, 121, 255, ${0.22 * (1 - distance / maxDistance)})`;
             ctx.lineWidth = 1;
             ctx.moveTo(particles[i].x, particles[i].y);
             ctx.lineTo(particles[j].x, particles[j].y);
@@ -88,7 +88,7 @@ export default function ParticleNetwork() {
           const distance = Math.sqrt(dx * dx + dy * dy);
           if (distance < maxDistance * 1.5) {
             ctx.beginPath();
-            ctx.strokeStyle = `rgba(74, 107, 124, ${0.2 * (1 - distance / (maxDistance * 1.5))})`; /* Soft slate */
+            ctx.strokeStyle = `rgba(87, 226, 239, ${0.25 * (1 - distance / (maxDistance * 1.5))})`;
             ctx.lineWidth = 1;
             ctx.moveTo(particles[i].x, particles[i].y);
             ctx.lineTo(mouse.x, mouse.y);

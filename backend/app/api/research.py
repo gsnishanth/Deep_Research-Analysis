@@ -1,10 +1,10 @@
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from app.models.research import ResearchRequest, ResearchResponse, RankRequest
 from app.core.database import get_database
-from app.services.research_agent import run_research_task
-from app.services.deep_research_agent import run_deep_research_task
+from app.api.auth import require_current_user
+from app.services.bounded_research import run_quick_research_task, run_deep_research_task
 from app.services.ranker import (
     rank_papers,
     W_RELEVANCE,
@@ -33,7 +33,7 @@ async def get_ranking_model_metadata():
         },
         "recency_lambda_decay": DEFAULT_LAMBDA_DECAY,
         "authority_policy": AUTHORITY_MAP,
-        "formula": "Final Score = 0.50*R + 0.25*C + 0.15*Rec + 0.10*A",
+        "formula": "Final score uses available signals; configured weights are renormalized when metadata is missing",
     }
 
 
@@ -60,14 +60,14 @@ async def rank_papers_endpoint(request: RankRequest):
 
 
 @router.get("/", response_model=list)
-async def list_research_tasks(limit: int = 30):
+async def list_research_tasks(limit: int = 30, user: dict = Depends(require_current_user)):
     """List the most recent research tasks (newest first) for sidebar history."""
     db = get_database()
     if db is None:
         raise HTTPException(status_code=500, detail="Database not connected")
 
     cursor = db["research_tasks"].find(
-        {},
+        {"owner_email": user["email"]},
         {"_id": 1, "topic": 1, "status": 1, "created_at": 1, "mode": 1}
     ).sort("created_at", -1).limit(limit)
 
@@ -83,11 +83,15 @@ async def list_research_tasks(limit: int = 30):
     return tasks
 
 @router.post("/", response_model=ResearchResponse)
-async def create_research_task(request: ResearchRequest, background_tasks: BackgroundTasks):
+async def create_research_task(
+    request: ResearchRequest,
+    background_tasks: BackgroundTasks,
+    user: dict = Depends(require_current_user),
+):
     """
     Create a new research task.
-    mode='quick' → LangGraph + FAISS agent (fast, ~1 min)
-    mode='deep'  → Multi-source + SHA-256 verification + confidence scoring (~3-5 min)
+    Quick research targets 55 seconds; deep research targets 112 seconds.
+    Slow stages are bounded and return available sources with an explicit partial-results note.
     """
     db = get_database()
     if db is None:
@@ -98,6 +102,7 @@ async def create_research_task(request: ResearchRequest, background_tasks: Backg
 
     research_doc = {
         "_id":          task_id,
+        "owner_email":  user["email"],
         "topic":        request.topic,
         "instructions": request.instructions,
         "mode":         request.mode,
@@ -118,7 +123,7 @@ async def create_research_task(request: ResearchRequest, background_tasks: Backg
         )
     else:
         background_tasks.add_task(
-            run_research_task, task_id, request.topic, request.instructions
+            run_quick_research_task, task_id, request.topic, request.instructions
         )
 
     return ResearchResponse(
@@ -131,13 +136,13 @@ async def create_research_task(request: ResearchRequest, background_tasks: Backg
 
 
 @router.get("/{task_id}")
-async def get_research_status(task_id: str):
+async def get_research_status(task_id: str, user: dict = Depends(require_current_user)):
     """Get the current status, progress, and results of a research task."""
     db = get_database()
     if db is None:
         raise HTTPException(status_code=500, detail="Database not connected")
 
-    doc = await db["research_tasks"].find_one({"_id": task_id})
+    doc = await db["research_tasks"].find_one({"_id": task_id, "owner_email": user["email"]})
     if not doc:
         raise HTTPException(status_code=404, detail="Task not found")
 
@@ -154,19 +159,23 @@ async def get_research_status(task_id: str):
         "ranked_papers":      doc.get("ranked_papers", []),
         "ranked_web":         doc.get("ranked_web", []),
         "ranking_model_info": doc.get("ranking_model_info", {}),
+        "summary_note":       doc.get("summary_note"),
+        "duration_seconds":   doc.get("duration_seconds"),
         "created_at":         doc["created_at"],
     }
 
 
 
 @router.delete("/{task_id}", status_code=204)
-async def delete_research_task(task_id: str):
+async def delete_research_task(task_id: str, user: dict = Depends(require_current_user)):
     """Delete a research task from the database."""
     db = get_database()
     if db is None:
         raise HTTPException(status_code=500, detail="Database not connected")
 
-    result = await db["research_tasks"].delete_one({"_id": task_id})
+    result = await db["research_tasks"].delete_one(
+        {"_id": task_id, "owner_email": user["email"]}
+    )
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Task not found")
 

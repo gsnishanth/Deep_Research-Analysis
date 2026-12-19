@@ -3,7 +3,7 @@
 // This is what the user sees before submitting their first research query.
 // It contains the centered heading, subtitle chips, and the research input bar.
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import '../styles/HomePage.css';
 
@@ -39,11 +39,16 @@ export default function HomePage({ onSubmit, isLoading }) {
   const [topic, setTopic] = useState('');
   const [instructions, setInstructions] = useState('');
   const [showInstructions, setShowInstructions] = useState(false);
+  const [mode, setMode] = useState('quick');
+  const [voiceMessage, setVoiceMessage] = useState('');
+  const recognitionRef = useRef(null);
+
+  useEffect(() => () => recognitionRef.current?.stop(), []);
 
   const handleSubmit = () => {
     const trimmed = topic.trim();
     if (!trimmed || isLoading) return;
-    onSubmit(trimmed, instructions.trim());
+    onSubmit(trimmed, instructions.trim(), mode);
     setTopic('');
     setInstructions('');
     setShowInstructions(false);
@@ -60,6 +65,44 @@ export default function HomePage({ onSubmit, isLoading }) {
     setTopic(label);
   };
 
+  const handleVoiceInput = () => {
+    if (recognitionRef.current) {
+      recognitionRef.current.stop();
+      recognitionRef.current = null;
+      setVoiceMessage('');
+      return;
+    }
+
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setVoiceMessage('Voice input is not supported by this browser.');
+      return;
+    }
+
+    const recognition = new SpeechRecognition();
+    recognition.lang = navigator.language || 'en-US';
+    recognition.interimResults = false;
+    recognition.onresult = (event) => {
+      const transcript = event.results[0][0].transcript.trim();
+      setTopic((current) => `${current} ${transcript}`.trim());
+      setVoiceMessage('');
+    };
+    recognition.onerror = () => setVoiceMessage('Voice input could not be completed. Try again.');
+    recognition.onend = () => {
+      recognitionRef.current = null;
+      setVoiceMessage((message) => message === 'Listening…' ? '' : message);
+    };
+
+    recognitionRef.current = recognition;
+    setVoiceMessage('Listening…');
+    try {
+      recognition.start();
+    } catch {
+      recognitionRef.current = null;
+      setVoiceMessage('Voice input could not start. Check microphone permissions and try again.');
+    }
+  };
+
   return (
     <div className="home-page">
       {/* Greeting */}
@@ -70,7 +113,7 @@ export default function HomePage({ onSubmit, isLoading }) {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5 }}
       >
-        <h1 className="greeting-title">Let's dive in, Deepak</h1>
+        <h1 className="greeting-title">Let's dive in </h1>
         <p className="greeting-subtitle">Ask anything. I'll research and rank insights across academic papers and the web.</p>
       </motion.div>
 
@@ -85,7 +128,9 @@ export default function HomePage({ onSubmit, isLoading }) {
         {SUGGESTION_CHIPS.map((chip) => (
           <button
             key={chip.label}
+            type="button"
             className="chip"
+            aria-label={`Use suggested topic: ${chip.label}`}
             onClick={() => handleChipClick(chip.label)}
           >
             <span>{chip.emoji}</span>
@@ -104,9 +149,13 @@ export default function HomePage({ onSubmit, isLoading }) {
         <div className={`input-box ${isLoading ? 'loading' : ''}`}>
           {/* Left: attach / instructions toggle */}
           <button
+            type="button"
             className="input-btn left-btn"
             onClick={() => setShowInstructions(!showInstructions)}
             title="Add specific instructions"
+            aria-label={showInstructions ? 'Hide research instructions' : 'Add research instructions'}
+            aria-expanded={showInstructions}
+            aria-controls="research-instructions-input"
           >
             <PlusIcon />
           </button>
@@ -125,22 +174,44 @@ export default function HomePage({ onSubmit, isLoading }) {
 
           {/* Right controls */}
           <div className="input-right">
-            <button className="model-badge" title="Deep Research model">
-              <span className="model-dot" />
-              <span>Deep Research</span>
-              <svg viewBox="0 0 24 24" width="12" fill="currentColor"><path d="M7 10l5 5 5-5z" /></svg>
-            </button>
+            <div className="mode-selector" role="group" aria-label="Research mode">
+              <button
+                type="button"
+                className={`mode-option ${mode === 'quick' ? 'mode-option-active' : ''}`}
+                onClick={() => setMode('quick')}
+                aria-pressed={mode === 'quick'}
+                title="Quick research"
+              >
+                Quick
+              </button>
+              <button
+                type="button"
+                className={`mode-option ${mode === 'deep' ? 'mode-option-active' : ''}`}
+                onClick={() => setMode('deep')}
+                aria-pressed={mode === 'deep'}
+                title="Deep, multi-source research"
+              >
+                Deep
+              </button>
+            </div>
             <button
+              type="button"
               className="input-btn mic-btn"
               title="Voice input"
+              aria-label={recognitionRef.current ? 'Stop voice input' : 'Start voice input'}
+              aria-pressed={Boolean(recognitionRef.current)}
+              onClick={handleVoiceInput}
+              disabled={isLoading}
             >
               <MicIcon />
             </button>
             <button
+              type="button"
               className={`send-btn ${topic.trim() && !isLoading ? 'active' : ''}`}
               onClick={handleSubmit}
               disabled={!topic.trim() || isLoading}
               title="Start research"
+              aria-label="Start research"
             >
               {isLoading
                 ? <span className="spinner" style={{ width: 16, height: 16 }} />
@@ -149,6 +220,8 @@ export default function HomePage({ onSubmit, isLoading }) {
             </button>
           </div>
         </div>
+
+        {voiceMessage && <p className="voice-status" role="status">{voiceMessage}</p>}
 
         {/* Optional instructions panel */}
         {showInstructions && (
@@ -159,6 +232,7 @@ export default function HomePage({ onSubmit, isLoading }) {
             exit={{ opacity: 0, height: 0 }}
           >
             <textarea
+              id="research-instructions-input"
               className="instructions-input"
               placeholder="Add specific instructions (e.g. 'Focus only on 2023–2024 papers', 'Explain like I'm 5')…"
               value={instructions}
@@ -175,7 +249,7 @@ export default function HomePage({ onSubmit, isLoading }) {
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, delay: 0.3 }}
       >
-        Deep Research uses Semantic Scholar + arXiv for live web search to synthesize academic and current findings.
+        Quick mode returns a faster search; Deep mode verifies Semantic Scholar, arXiv, and Tavily sources.
       </motion.p>
     </div>
   );

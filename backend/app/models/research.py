@@ -19,8 +19,8 @@ class ResearchRequest(BaseModel):
         "quick",
         description=(
             "Research mode: "
-            "'quick' = LangGraph agent with FAISS (fast, ~1 min); "
-            "'deep'  = Full multi-source verification with confidence scoring (~3-5 min)"
+            "'quick' = bounded multi-source research (about 1 minute); "
+            "'deep'  = broader multi-source research (about 2 minutes)"
         ),
     )
 
@@ -38,7 +38,7 @@ class PaperRankingItem(BaseModel):
     id: Optional[str] = None
     title: str
     abstract: Optional[str] = ""
-    citations: Optional[int] = 0
+    citations: Optional[int] = None
     year: Optional[int] = None
     source: Optional[str] = "Semantic Scholar"
 

@@ -37,7 +37,8 @@ app.add_middleware(
 )
 
 # Include routers
-from app.api import research
+from app.api import auth, research
+app.include_router(auth.router)
 app.include_router(research.router)
 
 

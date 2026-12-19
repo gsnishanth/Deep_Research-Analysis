@@ -3,7 +3,7 @@
    Deep Research Analysis — Gemini-inspired white UI
    ============================================================ */
 
-@import url('https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300..800;1,6..72,300..800&family=Inter:wght@300;400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600;700&display=swap');
 
 /* ── CSS Variables ── */
 :root {
@@ -27,13 +27,18 @@
 
   --glow-color:      rgba(74, 107, 124, 0.08);
   --glow-strong:     rgba(74, 107, 124, 0.15);
+  --research-canvas:
+    radial-gradient(ellipse at 18% 72%, rgba(32, 158, 203, 0.18), transparent 38%),
+    radial-gradient(ellipse at 78% 24%, rgba(137, 71, 204, 0.3), transparent 38%),
+    linear-gradient(135deg, #080a1b 0%, #12132e 52%, #0c1932 100%);
+  --research-canvas-details: url('/images/research-geometry.svg') center / cover no-repeat;
 
   --sidebar-width:   72px;
   --sidebar-open:    260px;
   --input-radius:    16px; /* Less pill-shaped, more grounded */
 
-  --font-heading:    'Newsreader', serif;
-  --font-main:       'Inter', sans-serif;
+  --font-heading:    'DM Sans', 'Segoe UI', sans-serif;
+  --font-main:       'DM Sans', 'Segoe UI', sans-serif;
   
   --transition:      0.25s cubic-bezier(0.25, 0.1, 0.25, 1);
 }

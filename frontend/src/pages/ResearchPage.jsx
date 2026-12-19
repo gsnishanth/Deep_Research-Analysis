@@ -4,23 +4,14 @@ import { getResearchTask } from '../services/api';
 import RankingAnalysis from '../components/RankingAnalysis';
 import '../styles/ResearchPage.css';
 
-const POLL_INTERVAL = 3000; // ms between status checks
+const POLL_INTERVAL = 1000;
 
 const STATUS_CONFIG = {
-  pending:    { text: 'Queued',      color: '#9aa0b4', icon: '⏳' },
-  processing: { text: 'Researching', color: '#4a90d9', icon: '🔍' },
-  completed:  { text: 'Complete',    color: '#4caf8a', icon: '✓'  },
-  failed:     { text: 'Failed',      color: '#e05c5c', icon: '✕'  },
+  pending:    { text: 'Queued',      color: '#bdc3e3', icon: '⏳' },
+  processing: { text: 'Researching', color: '#79e7ff', icon: '🔍' },
+  completed:  { text: 'Complete',    color: '#72e3bc', icon: '✓'  },
+  failed:     { text: 'Failed',      color: '#ff8eaa', icon: '✕'  },
 };
-
-const PROCESSING_STEPS = [
-  { label: 'Paper Discovery (Semantic Scholar & arXiv)', icon: '📚' },
-  { label: 'Source Verification & SHA-256 Hashing', icon: '🛡️' },
-  { label: 'Cross-Encoder Semantic Relevance (50%)', icon: '🧠' },
-  { label: 'Citation Impact & Recency Decay Calculation', icon: '📈' },
-  { label: 'Weighted Ranking & Score Sorting', icon: '⚖️' },
-  { label: 'Synthesizing Final Evidence Report', icon: '⚗️' },
-];
 
 function CopyIcon() {
   return (
@@ -48,27 +39,21 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
   const [result, setResult]             = useState(task);
   const [elapsedTime, setElapsedTime]   = useState(0);
   const [copied, setCopied]             = useState(false);
-  const [activeStep, setActiveStep]     = useState(0);
-  const [activeViewTab, setActiveViewTab] = useState('report'); // 'report' | 'ranking' | 'pipeline'
+  const [copyError, setCopyError]       = useState('');
+  const [activeViewTab, setActiveViewTab] = useState('report'); // 'report' | 'scores'
   
   const timerRef = useRef(null);
   const pollRef  = useRef(null);
-  const stepRef  = useRef(null);
 
   // Polling: check task status every 3 seconds until done
   useEffect(() => {
     if (!task?.id) return;
     setResult(task);
     setElapsedTime(0);
-    setActiveStep(0);
+    setActiveViewTab('report');
 
     // Start elapsed time counter
     timerRef.current = setInterval(() => setElapsedTime(t => t + 1), 1000);
-
-    // Animate progress steps while processing
-    stepRef.current = setInterval(() => {
-      setActiveStep(s => (s + 1) % PROCESSING_STEPS.length);
-    }, 2500);
 
     const poll = async () => {
       try {
@@ -78,7 +63,6 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
         if (updated.status === 'completed' || updated.status === 'failed') {
           clearInterval(timerRef.current);
           clearInterval(pollRef.current);
-          clearInterval(stepRef.current);
         }
       } catch (err) {
         console.error('Polling error:', err);
@@ -91,16 +75,19 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
     return () => {
       clearInterval(timerRef.current);
       clearInterval(pollRef.current);
-      clearInterval(stepRef.current);
     };
-  }, [task?.id]);
+  }, [task, onTaskUpdate]);
 
-  const handleCopy = useCallback(() => {
+  const handleCopy = useCallback(async () => {
     if (result?.results) {
-      navigator.clipboard.writeText(result.results).then(() => {
+      try {
+        await navigator.clipboard.writeText(result.results);
         setCopied(true);
+        setCopyError('');
         setTimeout(() => setCopied(false), 2000);
-      });
+      } catch {
+        setCopyError('Clipboard access was denied by the browser.');
+      }
     }
   }, [result?.results]);
 
@@ -121,8 +108,10 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
   const formatTime = (s) => s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 
   const rankedPapers = result?.ranked_papers || [];
+  const rankedWeb = result?.ranked_web || [];
+  const scoreResultsCount = rankedPapers.length + rankedWeb.length;
   const rankingInfo = result?.ranking_model_info || {
-    formula: "Final Score = 0.50*Relevance + 0.25*Citation + 0.15*Recency + 0.10*Authority",
+    formula: "Final score uses available signals; weights are renormalized when source metadata is missing",
     weights: { relevance: 0.50, citation: 0.25, recency: 0.15, authority: 0.10 },
     model_name: "cross-encoder/ms-marco-MiniLM-L-6-v2",
     lambda_decay: 0.10
@@ -148,7 +137,7 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
             <>
               <button id="copy-report-btn" className="action-btn" onClick={handleCopy} title="Copy markdown">
                 {copied ? <CheckIcon /> : <CopyIcon />}
-                <span>{copied ? 'Copied!' : 'Copy'}</span>
+                <span>{copyError ? 'Copy failed' : copied ? 'Copied!' : 'Copy'}</span>
               </button>
               <button id="download-report-btn" className="action-btn" onClick={handleDownload} title="Download as .md">
                 <DownloadIcon />
@@ -172,9 +161,9 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
                 <path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/>
               </svg>
             </div>
-            <h3>{result?.mode === 'deep' ? 'Deep Research & Ranking Pipeline…' : 'Researching & Ranking Papers…'}</h3>
+            <h3>{result?.mode === 'deep' ? 'Deep research in progress' : 'Quick research in progress'}</h3>
             
-            <div className="progress-dynamic" style={{ margin: '16px 0', padding: '14px 20px', background: 'rgba(74, 144, 217, 0.05)', borderRadius: '14px', width: '100%', border: '1px solid rgba(74, 144, 217, 0.15)' }}>
+            <div className="progress-dynamic">
               <p style={{ margin: 0, fontWeight: 600, color: 'var(--text-primary)', fontSize: '14px' }}>
                 {result?.progress_step || 'Executing Ranking Pipeline...'}
               </p>
@@ -190,29 +179,6 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
               )}
             </div>
 
-            {/* Pipeline Stage Indicators */}
-            <div className="processing-pipeline-list">
-              {PROCESSING_STEPS.map((step, idx) => (
-                <div 
-                  key={step.label} 
-                  className={`pipeline-step-row ${idx === activeStep ? 'active-step-row' : (idx < activeStep ? 'done-step-row' : '')}`}
-                >
-                  <span className="step-row-icon">{step.icon}</span>
-                  <span className="step-row-label">{step.label}</span>
-                  {idx === activeStep ? (
-                    <span className="spinner" style={{ width: 10, height: 10 }} />
-                  ) : idx < activeStep ? (
-                    <span className="step-check">✓</span>
-                  ) : (
-                    <span className="step-pending-dot" />
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div className="typing-indicator" style={{ marginTop: '8px' }}>
-              <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
-            </div>
           </div>
         </div>
       )}
@@ -229,7 +195,7 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
         </div>
       )}
 
-      {/* ── Completed Results View (Tabs: Report vs Ranking Analysis) ── */}
+      {/* ── Completed Results View ── */}
       {result?.status === 'completed' && (
         <div className="result-view fade-up">
           {/* Top Meta & Tab Navigation Bar */}
@@ -245,13 +211,13 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
                   <span>📑 Synthesized Report</span>
                 </button>
                 <button
-                  id="tab-ranking-btn"
-                  className={`tab-btn ${activeViewTab === 'ranking' ? 'tab-btn-active' : ''}`}
-                  onClick={() => setActiveViewTab('ranking')}
+                  id="tab-scores-btn"
+                  className={`tab-btn ${activeViewTab === 'scores' ? 'tab-btn-active' : ''}`}
+                  onClick={() => setActiveViewTab('scores')}
                 >
-                  <span>⚖️ Ranking Analysis</span>
-                  {rankedPapers.length > 0 && (
-                    <span className="tab-count-badge">{rankedPapers.length}</span>
+                  <span>📊 Semantic Scores</span>
+                  {scoreResultsCount > 0 && (
+                    <span className="tab-count-badge">{scoreResultsCount}</span>
                   )}
                 </button>
               </div>
@@ -260,8 +226,12 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
                 ✅ Complete {result?.mode === 'deep' && '(Deep Verified)'}
               </span>
             </div>
-            <span className="result-time">Completed in {formatTime(elapsedTime)}</span>
+            <span className="result-time">Completed in {formatTime(Math.round(result.duration_seconds ?? elapsedTime))}</span>
           </div>
+
+          {result.summary_note && (
+            <p className="result-note" role="status">{result.summary_note}</p>
+          )}
 
           {/* View Tab 1: Synthesized Markdown Report */}
           {activeViewTab === 'report' && (
@@ -270,10 +240,11 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
             </div>
           )}
 
-          {/* View Tab 2: Full Ranking Analysis Dashboard */}
-          {activeViewTab === 'ranking' && (
+          {/* View Tab 2: Semantic relevance and source score breakdown */}
+          {activeViewTab === 'scores' && (
             <RankingAnalysis 
               papers={rankedPapers}
+              webResults={rankedWeb}
               modelInfo={rankingInfo}
               isProcessing={false}
             />

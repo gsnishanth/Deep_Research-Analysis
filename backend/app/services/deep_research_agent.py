@@ -108,7 +108,7 @@ def _fetch_semantic_scholar(query: str, limit: int = 12) -> List[Dict]:
             "https://api.semanticscholar.org/graph/v1/paper/search",
             params={
                 "query": query,
-                "fields": "title,authors,year,abstract,citationCount,externalIds",
+                "fields": "paperId,title,authors,year,abstract,citationCount,externalIds",
                 "limit": limit,
             },
             headers={"x-api-key": settings.SEMANTIC_SCHOLAR_API_KEY} if settings.SEMANTIC_SCHOLAR_API_KEY else {},
@@ -126,12 +126,17 @@ def _fetch_semantic_scholar(query: str, limit: int = 12) -> List[Dict]:
             results.append({
                 "title":    p.get("title", "Unknown Title"),
                 "authors":  authors,
-                "year":     p.get("year", "N/A"),
-                "citations": p.get("citationCount", 0),
+                "year":     p.get("year"),
+                "citations": p.get("citationCount"),
                 "abstract": abstract,
                 "hash":     _sha256(abstract),
                 "source":   "Semantic Scholar",
                 "doi":      doi,
+                "url":      (
+                    f"https://www.semanticscholar.org/paper/{p['paperId']}"
+                    if p.get("paperId")
+                    else (f"https://doi.org/{doi}" if doi else "")
+                ),
             })
         return results
     except Exception as e:
@@ -158,24 +163,28 @@ def _fetch_arxiv(query: str, max_results: int = 6) -> List[Dict]:
             results.append({
                 "title":    paper.title,
                 "authors":  ", ".join(str(a) for a in paper.authors[:3]),
-                "year":     paper.published.year if paper.published else "N/A",
-                "citations": 0,
+                "year":     paper.published.year if paper.published else None,
+                "citations": None,
                 "abstract": abstract,
                 "hash":     _sha256(abstract),
                 "source":   "arXiv",
-                "doi":      paper.doi or paper.entry_id,
-                "url":      paper.pdf_url,
+                "doi":      paper.doi,
+                "url":      paper.entry_id,
             })
         return results
     except Exception as e:
         return [{"error": str(e), "source": "arXiv"}]
 
 
-def _fetch_tavily_multi(query: str) -> List[Dict]:
+def _fetch_tavily_multi(
+    query: str,
+    max_results: int = 5,
+    include_angles: bool = True,
+) -> List[Dict]:
     """
     Run Tavily searches with different query angles for maximum coverage:
       - General topic query
-      - Recent research (2024/2025)
+      - Recent research from the current and previous year
       - Applications and real-world findings
     Deduplicates by URL. If TAVILY_API_KEY is not set, gracefully returns empty list.
     """
@@ -183,15 +192,18 @@ def _fetch_tavily_multi(query: str) -> List[Dict]:
         return []
 
     try:
-        tavily = TavilySearch(max_results=5, tavily_api_key=settings.TAVILY_API_KEY)
+        tavily = TavilySearch(max_results=max_results, tavily_api_key=settings.TAVILY_API_KEY)
     except Exception:
         return []
 
+    current_year = datetime.now().year
     angles = [
         query,
-        f"{query} latest research findings 2024 2025",
+        f"{query} latest research findings {current_year - 1} {current_year}",
         f"{query} real world applications evidence",
     ]
+    if not include_angles:
+        angles = angles[:1]
 
     seen_urls: set = set()
     all_results: List[Dict] = []
@@ -200,7 +212,12 @@ def _fetch_tavily_multi(query: str) -> List[Dict]:
     for angle in angles:
         try:
             raw = tavily.invoke(angle)
-            items = raw if isinstance(raw, list) else []
+            if isinstance(raw, dict):
+                items = raw.get("results", [])
+            else:
+                items = raw if isinstance(raw, list) else []
+            if not isinstance(items, list):
+                continue
             for item in items:
                 url = item.get("url", "")
                 if url and url not in seen_urls:
@@ -210,6 +227,13 @@ def _fetch_tavily_multi(query: str) -> List[Dict]:
                         "title":   item.get("title", url),
                         "snippet": clean_whitespace(item.get("content", ""))[:600],
                         "score":   item.get("score", 0),
+                        "published_date": item.get("published_date"),
+                        "year": (
+                            item["published_date"][:4]
+                            if isinstance(item.get("published_date"), str)
+                            and item["published_date"][:4].isdigit()
+                            else None
+                        ),
                     })
         except Exception:
             continue
@@ -586,7 +610,7 @@ async def run_deep_research_task(
                     f"- **Source:** {p.get('source', 'Academic Repository')}\n"
                     f"- **Key Findings / Abstract:** {p.get('abstract', 'No abstract available.')}\n"
                 )
-            report_lines.append("\n---\n*Switch to the **Ranking Analysis** tab above to explore full signal breakdowns, formulas, and factor contributions for all papers.*")
+            report_lines.append("\n---\n*Switch to the **Semantic Scores** tab above to explore ranked results and their score breakdowns.*")
             report = "\n".join(report_lines)
 
         # ── Phase 5: Save results & Ranking Analysis ──────────────────────────
@@ -602,7 +626,7 @@ async def run_deep_research_task(
         }
 
         ranking_model_info = {
-            "formula": "Final Score = 0.50*Relevance + 0.25*Citation + 0.15*Recency + 0.10*Authority",
+            "formula": "Final score uses available signals; weights are renormalized when source metadata is missing",
             "weights": {
                 "relevance": 0.50,
                 "citation": 0.25,
