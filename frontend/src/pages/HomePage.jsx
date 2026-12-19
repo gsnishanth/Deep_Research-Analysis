@@ -29,7 +29,7 @@ const PlusIcon = () => (
 
 const SUGGESTION_CHIPS = [
   { emoji: '🧬', label: 'CRISPR gene editing breakthroughs' },
-  { emoji: '🤖', label: 'Large language models 2024' },
+  { emoji: '🤖', label: 'Large language models 2026' },
   { emoji: '🌍', label: 'Climate change mitigation strategies' },
   { emoji: '⚛️', label: 'Quantum computing progress' },
   { emoji: '💊', label: 'mRNA vaccine technology' },
@@ -107,7 +107,7 @@ export default function HomePage({ onSubmit, isLoading }) {
     <div className="home-page">
       {/* Greeting */}
 
-      <motion.div 
+      <motion.div
         className="greeting"
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
@@ -215,7 +215,7 @@ export default function HomePage({ onSubmit, isLoading }) {
             >
               {isLoading
                 ? <span className="spinner" style={{ width: 16, height: 16 }} />
-                : <ArrowIcon />
+                : <><span>Search</span><ArrowIcon /></>
               }
             </button>
           </div>
@@ -243,14 +243,18 @@ export default function HomePage({ onSubmit, isLoading }) {
         )}
       </motion.div>
 
-      <motion.p 
-        className="disclaimer"
+      <motion.div
+        className="source-proof"
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.5, delay: 0.3 }}
       >
-        Quick mode returns a faster search; Deep mode verifies Semantic Scholar, arXiv, and Tavily sources.
-      </motion.p>
+        <span className="source-proof-label">Research sources</span>
+        <span>◉ Semantic Scholar</span><span>◌ arXiv</span><span>✦ Tavily</span>
+      </motion.div>
+      <p className="disclaimer">
+        Quick mode is faster. Deep mode spends more time verifying evidence across sources.
+      </p>
     </div>
   );
 }

@@ -7,10 +7,10 @@ import '../styles/ResearchPage.css';
 const POLL_INTERVAL = 1000;
 
 const STATUS_CONFIG = {
-  pending:    { text: 'Queued',      color: '#bdc3e3', icon: '⏳' },
-  processing: { text: 'Researching', color: '#79e7ff', icon: '🔍' },
-  completed:  { text: 'Complete',    color: '#72e3bc', icon: '✓'  },
-  failed:     { text: 'Failed',      color: '#ff8eaa', icon: '✕'  },
+  pending:    { text: 'Queued',      color: '#6f788a', icon: '⏳' },
+  processing: { text: 'Researching', color: '#3158c9', icon: '🔍' },
+  completed:  { text: 'Complete',    color: '#2d8056', icon: '✓'  },
+  failed:     { text: 'Failed',      color: '#b73548', icon: '✕'  },
 };
 
 function CopyIcon() {
@@ -115,6 +115,12 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
     weights: { relevance: 0.50, citation: 0.25, recency: 0.15, authority: 0.10 },
     model_name: "cross-encoder/ms-marco-MiniLM-L-6-v2",
     lambda_decay: 0.10
+  };
+  const rankingWeights = rankingInfo.weights || {
+    relevance: 0.50,
+    citation: 0.25,
+    recency: 0.15,
+    authority: 0.10,
   };
 
   return (
@@ -235,9 +241,58 @@ export default function ResearchPage({ task, onNewResearch, onTaskUpdate }) {
 
           {/* View Tab 1: Synthesized Markdown Report */}
           {activeViewTab === 'report' && (
-            <div className="markdown-body">
-              <ReactMarkdown>{result.results || 'No report generated.'}</ReactMarkdown>
-            </div>
+            <>
+              <div className="report-dashboard">
+                <section className="report-coverage-card">
+                  <p className="dashboard-kicker">Research coverage &amp; synthesis</p>
+                  <h3>Evidence collected for this report</h3>
+                  <div className="coverage-stats">
+                    <div><strong>{rankedPapers.length}</strong><span>Papers shown</span></div>
+                    <div><strong>{rankedWeb.length}</strong><span>Web sources</span></div>
+                    <div><strong>{scoreResultsCount}</strong><span>Retrieved items</span></div>
+                  </div>
+                  <p className="coverage-summary">
+                    {result.summary_note || 'The report combines retrieved evidence with source-aware relevance and ranking signals.'}
+                  </p>
+                </section>
+
+                <section className="report-analysis-card">
+                  <div className="report-analysis-heading">
+                    <div>
+                      <p className="dashboard-kicker">Ranking overview</p>
+                      <h3>Multi-signal analysis</h3>
+                    </div>
+                    <span className="report-status">✓ Analysis complete</span>
+                  </div>
+                  <div className="report-weights">
+                    {[
+                      ['Relevance (R)', rankingWeights.relevance, 'weight-relevance'],
+                      ['Citation impact (C)', rankingWeights.citation, 'weight-citation'],
+                      ['Recency (Rec)', rankingWeights.recency, 'weight-recency'],
+                      ['Source authority (A)', rankingWeights.authority, 'weight-authority'],
+                    ].map(([label, weight, colorClass]) => (
+                      <div className={`report-weight ${colorClass}`} key={label}>
+                        <strong>{label}: {(weight * 100).toFixed(0)}%</strong>
+                        <span>{label === 'Relevance (R)' ? 'Semantic cross-encoder matching' : label === 'Citation impact (C)' ? 'Citation count / density' : label === 'Recency (Rec)' ? 'Publication-date signal' : 'Journal & index impact'}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="report-pipeline">
+                    <p className="dashboard-kicker">Execution pipeline</p>
+                    <div className="pipeline-steps">
+                      {['User query', 'Paper discovery', 'Retrieval', 'Source verification', 'Relevance scoring'].map((step, index) => (
+                        <span className="pipeline-step" key={step}>
+                          <i>{index + 1}</i>{step}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </section>
+              </div>
+              <div className="markdown-body">
+                <ReactMarkdown>{result.results || 'No report generated.'}</ReactMarkdown>
+              </div>
+            </>
           )}
 
           {/* View Tab 2: Semantic relevance and source score breakdown */}

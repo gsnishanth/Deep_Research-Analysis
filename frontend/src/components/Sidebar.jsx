@@ -18,9 +18,9 @@ const SearchIcon = () => (
     <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
   </svg>
 );
-const FlaskIcon = () => (
+const HomeIcon = () => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-    <path d="M9 3H15M9 3V14L4 20H20L15 14V3M9 3H15"/>
+    <path d="m3 10 9-7 9 7M5 9v11h14V9M9 20v-6h6v6"/>
   </svg>
 );
 const BookIcon = () => (
@@ -63,6 +63,7 @@ export default function Sidebar({
 }) {
   const accountLabel = user?.display_name || user?.email || 'Account';
   const accountInitial = accountLabel.trim().charAt(0).toUpperCase() || 'U';
+  const historyLabel = activeTaskId ? 'Reports' : 'History';
 
   return (
     <aside id="app-sidebar" className={`sidebar ${isOpen ? 'open' : ''}`}>
@@ -87,17 +88,17 @@ export default function Sidebar({
 
       {/* Navigation */}
       <nav className="sidebar-nav">
-        <button type="button" className="nav-item active" title="Research" aria-label="Research" onClick={onNewResearch}>
-          <FlaskIcon />
-          <span className="nav-label">Research</span>
+        <button type="button" className={`nav-item ${!activeTaskId ? 'active' : ''}`} title="Home" aria-label="Home" onClick={onNewResearch}>
+          <HomeIcon />
+          <span className="nav-label">Home</span>
         </button>
         <button type="button" className="nav-item" title="Explore" aria-label="Explore" onClick={onExplore}>
           <SearchIcon />
           <span className="nav-label">Explore</span>
         </button>
-        <button type="button" className="nav-item" title="Library" aria-label="Library" onClick={onShowLibrary}>
+        <button type="button" className={`nav-item ${activeTaskId ? 'active' : ''}`} title={historyLabel} aria-label={historyLabel} onClick={onShowLibrary}>
           <BookIcon />
-          <span className="nav-label">Library</span>
+          <span className="nav-label">{historyLabel}</span>
         </button>
       </nav>
 

@@ -8,7 +8,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import Sidebar from './components/Sidebar';
-import ParticleNetwork from './components/ParticleNetwork';
 import HomePage from './pages/HomePage';
 import ResearchPage from './pages/ResearchPage';
 import AuthPage from './pages/AuthPage';
@@ -24,13 +23,14 @@ import {
   checkHealth,
 } from './services/api';
 import './App.css';
+import './styles/LightTheme.css';
 
 export default function App() {
   const [accessToken, setAccessToken] = useState(getStoredAccessToken);
   const [authReady, setAuthReady] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
   const [authError, setAuthError] = useState('');
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [currentTask, setCurrentTask] = useState(null);
   const [history, setHistory]         = useState([]);
   const [isLoading, setIsLoading]     = useState(false);
@@ -199,9 +199,6 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      {/* Dynamic AI Particle background */}
-      <ParticleNetwork />
-
       {/* Sidebar */}
       <Sidebar
         isOpen={sidebarOpen}

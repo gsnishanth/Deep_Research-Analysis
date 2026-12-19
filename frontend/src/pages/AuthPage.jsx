@@ -99,7 +99,8 @@ export default function AuthPage({ onAuthenticated, initialError = '' }) {
 
   return (
     <main className="auth-page">
-      <section className="auth-card" aria-labelledby="auth-title">
+      <section className="auth-form-panel">
+        <section className="auth-card" aria-labelledby="auth-title">
         <div className="auth-brand-mark" aria-hidden="true">
           <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.4">
             <ellipse cx="16" cy="16" rx="12" ry="5.2" />
@@ -263,7 +264,39 @@ export default function AuthPage({ onAuthenticated, initialError = '' }) {
         {step === 'verification' && (
           <p className="auth-footnote">The code expires after 10 minutes and can be used once.</p>
         )}
+        </section>
       </section>
+      <aside className="auth-preview-panel" aria-label="Research platform preview">
+        <div className="auth-preview-card">
+          <p className="preview-eyebrow">Deep research platform · verified knowledge</p>
+          <h2>Evidence, organized for better decisions</h2>
+          <div className="preview-stats">
+            <div><strong>03</strong><span>Research sources</span><small>Scholar, arXiv, web</small></div>
+            <div><strong>04</strong><span>Ranking signals</span><small>Transparent scoring</small></div>
+            <div><strong>Live</strong><span>Research synthesis</span><small>Updated as it runs</small></div>
+          </div>
+          <div className="preview-visuals" aria-hidden="true">
+            <div className="preview-chart preview-line-chart">
+              <span>Source coverage</span>
+              <svg viewBox="0 0 150 56" fill="none">
+                <path d="M5 47C23 43 29 32 48 36s26-19 44-15 26 12 48-14" />
+                <circle cx="140" cy="7" r="3" />
+              </svg>
+            </div>
+            <div className="preview-chart preview-source-list">
+              <span>Evidence sources</span>
+              <i>Semantic Scholar</i><i>arXiv preprints</i><i>Web research</i>
+            </div>
+            <div className="preview-chart preview-bar-chart">
+              <span>Ranking signals</span>
+              <div>{[38, 62, 46, 78, 56, 88, 66].map((height, index) => <i key={index} style={{ height: `${height}%` }} />)}</div>
+            </div>
+          </div>
+          <div className="preview-badges">
+            <span>✓ Source-linked</span><span>◎ Citation-aware</span><span>↗ Exportable</span>
+          </div>
+        </div>
+      </aside>
     </main>
   );
 }

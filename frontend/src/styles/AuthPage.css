@@ -20,16 +20,6 @@
   background: var(--research-canvas);
 }
 
-.auth-page::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  opacity: 0.62;
-  background: var(--research-canvas-details);
-}
-
 .auth-card {
   position: relative;
   z-index: 1;
